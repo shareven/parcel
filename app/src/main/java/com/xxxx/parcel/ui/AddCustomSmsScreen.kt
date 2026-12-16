@@ -40,6 +40,8 @@ import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
 import com.xxxx.parcel.model.SmsModel
 import com.xxxx.parcel.util.addCustomSms
+import com.xxxx.parcel.util.lockerPrefixedCodeRegex
+import com.xxxx.parcel.util.parseLockerEntries
 import com.xxxx.parcel.viewmodel.ParcelViewModel
 import java.util.regex.Pattern
 
@@ -54,7 +56,9 @@ fun AddCustomSmsScreen(
 ) {
     var pickupCode by remember { mutableStateOf("") }
     var addressSet by remember { mutableStateOf(address) }
-    var generatedSmsContent by remember { mutableStateOf("") }
+    // 多条"柜号+取件码"清单（取件码 to 柜号地址），非空时逐条生成短信
+    var lockerEntries by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
+    var generatedSmsList by remember { mutableStateOf<List<String>>(emptyList()) }
     var isPickupCodeValid by remember { mutableStateOf(true) }
     var isSms by remember { mutableStateOf(false) }
     var sms by remember { mutableStateOf("") }
@@ -103,8 +107,13 @@ fun AddCustomSmsScreen(
         if (clipData != null && clipData.itemCount > 0) {
             val clipText = clipData.getItemAt(0).text?.toString() ?: ""
 
-            val structured = parseStructuredContent(clipText)
-            if (structured != null) {
+            // 优先识别多条"柜号+取件码"清单（如 "6号柜756412，6号柜534065\n6号柜414694，1号柜144450"）
+            val lockerList = parseLockerEntries(clipText)
+            val structured = if (lockerList.isEmpty()) parseStructuredContent(clipText) else null
+            if (lockerList.isNotEmpty()) {
+                isSms = false
+                lockerEntries = lockerList
+            } else if (structured != null) {
                 isSms = false
                 pickupCode = structured.first
                 addressSet = structured.second
@@ -120,18 +129,16 @@ fun AddCustomSmsScreen(
         }
     }
 
-    // 根据取件码或短信自动生成自定义短信内容
-    LaunchedEffect(pickupCode, addressSet, sms, isSms) {
-        if (isSms) {
-            if (sms.isNotEmpty()) {
-                generatedSmsContent = "【自定义取件短信】${sms}"
-            } else {
-                generatedSmsContent = ""
+    // 根据取件码或短信自动生成自定义短信内容（多条柜号取件码时逐条生成）
+    LaunchedEffect(pickupCode, addressSet, sms, isSms, lockerEntries) {
+        generatedSmsList = when {
+            isSms -> if (sms.isNotEmpty()) listOf("【自定义取件短信】${sms}") else emptyList()
+            lockerEntries.isNotEmpty() -> lockerEntries.map { (code, locker) ->
+                "【自定义取件短信】取件码${code}，包裹已到${locker}"
             }
-        } else if (addressSet.isNotEmpty() && pickupCode.isNotEmpty()) {
-            generatedSmsContent = "【自定义取件短信】取件码${pickupCode}，包裹已到${addressSet}"
-        } else {
-            generatedSmsContent = ""
+            addressSet.isNotEmpty() && pickupCode.isNotEmpty() ->
+                listOf("【自定义取件短信】取件码${pickupCode}，包裹已到${addressSet}")
+            else -> emptyList()
         }
     }
 
@@ -168,7 +175,8 @@ fun AddCustomSmsScreen(
                         "· 纯取件码：AB-12\n" +
                         "· 取件码/取货码/提货码 A-683 东山快递（单行或换行，可带冒号）\n" +
                         "· 1号柜，取件码：324324\n" +
-                        "· 3424-234 到2号快递柜 / 2号快递柜 3424-234（地址含柜/驿站/路等）",
+                        "· 3424-234 到2号快递柜 / 2号快递柜 3424-234（地址含柜/驿站/路等）\n" +
+                        "· 6号柜756412，1号柜144450（多条自动拆分为多条短信，换行与否均可）",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 4.dp)
@@ -211,6 +219,24 @@ fun AddCustomSmsScreen(
                             Spacer(modifier = Modifier.height(16.dp))
 
 
+                        }
+                    } else if (lockerEntries.isNotEmpty()) {
+                        // 多条"柜号+取件码"清单：逐条列出，保存时生成多条自定义短信
+                        Column(
+                            modifier = Modifier
+                                .padding(16.dp),
+                        ) {
+                            Text(
+                                text = "已识别 ${lockerEntries.size} 条柜号取件码（将生成 ${lockerEntries.size} 条短信）：",
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                            lockerEntries.forEachIndexed { index, (code, locker) ->
+                                Text(
+                                    text = "${index + 1}. $locker  取件码 $code",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    modifier = Modifier.padding(top = 4.dp)
+                                )
+                            }
                         }
                     } else {
 
@@ -265,21 +291,27 @@ fun AddCustomSmsScreen(
                         }
                     }
                     // 显示自动生成的短信内容
-                    if (generatedSmsContent.isNotEmpty()) {
+                    if (generatedSmsList.isNotEmpty()) {
                         Column {
                             Text(
-                                text = "生成的短信内容：",
+                                text = if (generatedSmsList.size > 1) "生成的短信内容（共${generatedSmsList.size}条）："
+                                else "生成的短信内容：",
                                 style = MaterialTheme.typography.bodyMedium
                             )
                             SelectionContainer {
-                                Text(
-                                    text = generatedSmsContent,
+                                Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(vertical = 8.dp),
-                                    color = Color(0xFF25AF22),
-                                    style = MaterialTheme.typography.bodyMedium
-                                )
+                                        .padding(vertical = 8.dp)
+                                ) {
+                                    generatedSmsList.forEach { content ->
+                                        Text(
+                                            text = content,
+                                            color = Color(0xFF25AF22),
+                                            style = MaterialTheme.typography.bodyMedium
+                                        )
+                                    }
+                                }
                             }
                         }
 
@@ -295,21 +327,24 @@ fun AddCustomSmsScreen(
                 TextButton(
                     onClick = {
                         isSms = !isSms
+                        lockerEntries = emptyList()
                     }
                 ) {
                     if (isSms) Text(text = "输入取件码") else Text(text = "输入短信")
                 }
                 Spacer(modifier = Modifier.width(8.dp))
                 Button(
-                    enabled = generatedSmsContent.isNotEmpty(),
+                    enabled = generatedSmsList.isNotEmpty(),
                     onClick = {
                         val currentTime = System.currentTimeMillis()
-                        val smsModel = SmsModel(
-                            id = currentTime.toString(),
-                            body = generatedSmsContent,
-                            timestamp = currentTime
-                        )
-                        addCustomSms(context, smsModel)
+                        generatedSmsList.forEachIndexed { index, content ->
+                            // 多条时追加序号保证 id 唯一（完成标记与删除均按 id 识别）
+                            val id = if (generatedSmsList.size == 1) currentTime.toString() else "${currentTime}_$index"
+                            addCustomSms(
+                                context,
+                                SmsModel(id = id, body = content, timestamp = currentTime)
+                            )
+                        }
                         onCallback()
                         navController.navigate("home")
 
@@ -338,6 +373,12 @@ private fun parseStructuredContent(text: String): Pair<String, String>? {
     val forward = Regex("""(?s)^\s*$codeKeywordsRegex\s*[:：]?\s*(.+)$""").find(trimmed)
     if (forward != null) {
         val rest = forward.groupValues[1]
+        // 关键词后直接跟"柜号+取件码"（如"取件码 6号柜713959"）：取件码取柜号后的部分，柜号并入地址
+        lockerPrefixedCodeRegex.find(rest)?.let { m ->
+            val addressPart = cleanupAddress(rest.substring(m.range.last + 1))
+            val address = if (addressPart.isNotEmpty()) "${m.groupValues[1]} $addressPart" else m.groupValues[1]
+            return m.groupValues[2] to address
+        }
         // 取件码字符集：ASCII字母、数字、空格、- — _ *（注意不能用 isLetterOrDigit，中文也是字母）；首个之外的字符处切分
         val idx = rest.indexOfFirst { c ->
             !(c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9' || c == ' ' || c == '-' || c == '—' || c == '_' || c == '*')

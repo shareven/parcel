@@ -122,3 +122,32 @@ fun formatPickupCode(code: String): String {
         }
     }.joinToString(", ")
 }
+
+// 柜号+取件码条目：柜名与 SmsParser.lockerPattern 一致，柜号兼容中文数字与"第"前缀，
+// 可带"取件码"等引导词与冒号；条目之间换行、逗号、顿号、空格分隔均可。取件码至少 4 位，避免把格口号误当取件码
+private val lockerEntryRegex = Regex(
+    """(?:第)?([0-9零〇一二两三四五六七八九十百]+)(号(?:柜|快递柜|丰巢柜|蜂巢柜|熊猫柜|兔喜快递柜))\s*(?:取件码|取货码|提货码|取货号|提货号|签收码)?\s*[:：]?\s*([A-Za-z0-9\-*—_]{4,})"""
+)
+
+// 条目之外只允许分隔符与取件码引导词，防止把含柜号的真实短信误判为多条清单
+private val onlyDelimitersRegex = Regex("""^(?:[\s,，、;；.。:：|｜]|取件码|取货码|提货码|取货号|提货号|签收码)*$""")
+
+// "柜号+取件码"核心片段：group1=柜号 token，group2=取件码；SmsParser 拼接取件码关键词前缀后复用
+const val LOCKER_PREFIXED_CODE_CORE =
+    """(?:第)?([0-9零〇一二两三四五六七八九十百]+号(?:柜|快递柜|丰巢柜|蜂巢柜|熊猫柜|兔喜快递柜))\s*(?:取件码|取货码|提货码|取货号|提货号|签收码)?\s*[:：]?\s*([A-Za-z0-9\-*—_]{2,})"""
+
+// 取件码关键词之后紧贴"柜号+取件码"（如"取件码 6号柜713959"）时，用于拆出真实取件码与柜号
+val lockerPrefixedCodeRegex: Regex = Regex(LOCKER_PREFIXED_CODE_CORE)
+
+// 识别"N号柜+取件码"清单，单条或多条均可，如 "6号柜756412，6号柜534065\n6号柜414694，1号柜144450"。
+// 返回 取件码 to 柜号地址（中文数字柜号已归一化）列表；不符合该格式返回空列表
+fun parseLockerEntries(text: String): List<Pair<String, String>> {
+    val matches = lockerEntryRegex.findAll(text).toList()
+    if (matches.isEmpty()) return emptyList()
+    val remainder = lockerEntryRegex.replace(text, "")
+    if (!onlyDelimitersRegex.matches(remainder)) return emptyList()
+    val normalizer = SmsParser()
+    return matches.map { m ->
+        m.groupValues[3] to normalizer.normalizeLockerNumber(m.groupValues[1]) + m.groupValues[2]
+    }
+}

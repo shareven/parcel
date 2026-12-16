@@ -28,6 +28,10 @@ class SmsParser {
     private val codePattern: Pattern = Pattern.compile(
         """(?i)(请用|取件码为|提货号为|取货码为|提货码为|取件码"|提货号"|取货码"|提货码"|凭"|取件码“|提货号“|取货码“|提货码“|凭“|取件码（|提货号（|取货码（|提货码（|凭（|取件码『|提货号『|取货码『|提货码『|凭『|取件码【|提货号【|取货码【|提货码【|凭【|取件码\(|提货号\(|取货码\(|提货码\(|凭\(|取件码\[|提货号\[|取货码\[|提货码\[|凭\[|取件码|提货号|取货码|提货码|凭|签收码|操作码|提货编码|快件编号|快件编码|快件码|提货编号|取件编码|取件编号|收货编码|签收编码|取件編號|提貨號碼|運單碼|快遞碼|快件碼|包裹碼|貨品碼)\s*[：:]?\s*[A-Za-z0-9\s-*—]{2,}(?:[，,、][A-Za-z0-9\s-*—]{2,})*"""
     )
+    // 取件码关键词后直接跟"柜号+取件码"（如"取件码6号柜713959"）：group2=取件码，柜号数字不是取件码
+    private val lockerPrefixedCodePattern: Pattern = Pattern.compile(
+        """(?i)(?:取件码|提货号|取货码|提货码|凭|签收码)\s*[：:]?\s*""" + LOCKER_PREFIXED_CODE_CORE
+    )
 
     // 动态规则存储
     private val customAddressPatterns = mutableListOf<String>()
@@ -104,7 +108,17 @@ class SmsParser {
         val lockerNumber = if (lockerMatcher.find()) normalizeLockerNumber(lockerMatcher.group(1) ?: "") else ""
 
         // 始终提取格口号：优先匹配"格口"字样（前后两种写法），其次匹配柜号后紧跟的字符
-        val compartmentNumber = run {
+        // 取件码关键词后直接跟"柜号+取件码"（如"取件码6号柜713959"）：取件码是柜号后的部分，而非柜号数字或格口
+        var lockerPrefixedCode = false
+        if (foundCode.isEmpty()) {
+            val lockerPrefixedMatcher = lockerPrefixedCodePattern.matcher(sms)
+            if (lockerPrefixedMatcher.find()) {
+                foundCode = lockerPrefixedMatcher.group(2) ?: ""
+                lockerPrefixedCode = true
+            }
+        }
+
+        val compartmentNumber = if (lockerPrefixedCode) "" else run {
             val m1 = compartmentPattern.matcher(sms)
             if (m1.find()) return@run m1.group(1) ?: ""
             val m1b = compartmentPrefixPattern.matcher(sms)
@@ -142,7 +156,7 @@ class SmsParser {
     }
 
     // 中文数字柜号转阿拉伯数字："四"→"4"、"十五"→"15"、"二十三"→"23"、"一百零五"→"105"；解析失败返回原串
-    private fun normalizeLockerNumber(raw: String): String {
+    fun normalizeLockerNumber(raw: String): String {
         if (raw.isEmpty() || raw.all { it in '0'..'9' }) return raw
         val digits = mapOf(
             '零' to 0, '〇' to 0,

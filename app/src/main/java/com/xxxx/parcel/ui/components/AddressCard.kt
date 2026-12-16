@@ -5,6 +5,7 @@ import android.content.Context
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -38,7 +39,12 @@ import com.xxxx.parcel.model.ParcelData
 import com.xxxx.parcel.model.SmsData
 import com.xxxx.parcel.util.addCompletedIds
 import com.xxxx.parcel.util.formatPickupCode
+import com.xxxx.parcel.util.isCustomSms
 import com.xxxx.parcel.util.removeCompletedId
+import com.xxxx.parcel.ui.theme.CustomCodeDark
+import com.xxxx.parcel.ui.theme.CustomCodeDoneDark
+import com.xxxx.parcel.ui.theme.CustomCodeDoneLight
+import com.xxxx.parcel.ui.theme.CustomCodeLight
 import com.xxxx.parcel.viewmodel.ParcelViewModel
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -65,6 +71,10 @@ fun AddressCard(
     onLongPressCode: (SmsData) -> Unit = {},
 ) {
     val isAllCompleted = parcelData.smsDataList.find { !it.isCompleted } == null
+    // 自定义短信的取件码用独立颜色显示，区别于系统短信取件码；已取件时用偏紫的灰色，区别于系统短信的纯灰色
+    val isDarkTheme = isSystemInDarkTheme()
+    val customCodeColor = if (isDarkTheme) CustomCodeDark else CustomCodeLight
+    val customCodeDoneColor = if (isDarkTheme) CustomCodeDoneDark else CustomCodeDoneLight
     // 时间排序：取件码按短信时间倒序；默认排序：有柜号的靠前、柜号升序、再按取件码
     val displaySmsDataList = if (isTimeSort) {
         parcelData.smsDataList.sortedByDescending { it.sms.timestamp }
@@ -163,7 +173,12 @@ fun AddressCard(
                                         Text(
                                             text = formatPickupCode(smsData.code),
                                             textDecoration = if (smsData.isCompleted) TextDecoration.LineThrough else TextDecoration.None,
-                                            color = if (smsData.isCompleted) MaterialTheme.colorScheme.onSecondary else MaterialTheme.colorScheme.primary,
+                                            color = when {
+                                                smsData.isCompleted ->
+                                                    if (isCustomSms(smsData.sms)) customCodeDoneColor else MaterialTheme.colorScheme.onSecondary
+                                                isCustomSms(smsData.sms) -> customCodeColor
+                                                else -> MaterialTheme.colorScheme.primary
+                                            },
                                             style = if (isSeniorMode) MaterialTheme.typography.headlineMedium.copy(
                                                 fontWeight = FontWeight.Bold
                                             ) else MaterialTheme.typography.titleLarge.copy(

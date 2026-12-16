@@ -31,6 +31,7 @@ import com.xxxx.parcel.util.getSystemSmsPackages
 import com.xxxx.parcel.util.getSystemSmsNotifySwitch
 import com.xxxx.parcel.util.getSystemSmsPackages
 import com.xxxx.parcel.util.getSystemSmsNotifySwitch
+import com.xxxx.parcel.util.parseLockerEntries
 
 class ParcelNotificationListenerService : NotificationListenerService() {
 
@@ -171,7 +172,11 @@ class ParcelNotificationListenerService : NotificationListenerService() {
                         
                         if (matched) {
                             if (text.isNotBlank()) {
-                                if (shouldSaveBasedOnParse(context, text)) {
+                                // 优先识别"柜号+取件码"特殊格式（如 "6号柜756412，6号柜534065"），逐条保存为自定义短信
+                                val lockerEntries = parseLockerEntries(text)
+                                if (lockerEntries.isNotEmpty()) {
+                                    addLockerEntriesAsCustomSms(context, text, lockerEntries)
+                                } else if (shouldSaveBasedOnParse(context, text)) {
                                     addNotificationAsCustomSmsIfNotInInboxDelayed(context, text)
                                 }
                             } else {
@@ -210,7 +215,48 @@ class ParcelNotificationListenerService : NotificationListenerService() {
             timestamp = now
         )
         addCustomSms(context, sms)
-        // 广播通知 UI：已添加自定义短信
+        notifyCustomSmsAdded(context)
+    }
+
+    // 特殊格式（多条"柜号+取件码"）：去重后逐条保存为自定义短信，
+    // 正文与手动添加格式一致（取件码X，包裹已到Y），保证首页可正常解析展示
+    private fun addLockerEntriesAsCustomSms(context: Context, rawContent: String, entries: List<Pair<String, String>>) {
+        if (isDuplicateNotification(context, rawContent)) return
+        executor.execute {
+            val now = System.currentTimeMillis()
+            entries.forEachIndexed { index, (code, address) ->
+                // 多条时追加序号保证 id 唯一（完成标记与删除均按 id 识别）
+                val id = if (entries.size == 1) now.toString() else "${now}_$index"
+                addCustomSms(
+                    context,
+                    SmsModel(
+                        id = id,
+                        body = "【自定义取件短信】取件码$code，包裹已到$address",
+                        timestamp = now
+                    )
+                )
+            }
+            addLog(context, "通知保存(柜号取件码${entries.size}条): $rawContent")
+            notifyCustomSmsAdded(context)
+        }
+    }
+
+    // 2秒内相同内容视为重复通知，记录并返回是否重复
+    private fun isDuplicateNotification(context: Context, content: String): Boolean = synchronized(lock) {
+        val now = System.currentTimeMillis()
+        val prev = lastContent
+        if (prev != null && prev == content && (now - lastTs) < 2000L) {
+            addLog(context, "微信通知重复，已忽略(2秒内重复): $content")
+            true
+        } else {
+            lastContent = content
+            lastTs = now
+            false
+        }
+    }
+
+    // 广播通知 UI 与桌面小组件：已添加自定义短信
+    private fun notifyCustomSmsAdded(context: Context) {
         try {
             val intent = Intent("com.xxxx.parcel.CUSTOM_SMS_ADDED")
             intent.setPackage(context.packageName)
@@ -222,16 +268,7 @@ class ParcelNotificationListenerService : NotificationListenerService() {
     }
 
     private fun addNotificationAsCustomSmsIfNotInInboxDelayed(context: Context, content: String) {
-        synchronized(lock) {
-            val now = System.currentTimeMillis()
-            val prev = lastContent
-            if (prev != null && prev == content && (now - lastTs) < 2000L) {
-                addLog(context, "微信通知重复，已忽略(2秒内重复): $content")
-                return
-            }
-            lastContent = content
-            lastTs = now
-        }
+        if (isDuplicateNotification(context, content)) return
         executor.execute {
             try {
                 Thread.sleep(1000L)
