@@ -32,6 +32,9 @@
     <!-- Android 16 实时动态（状态栏胶囊，ColorOS 16 上映射为流体云）所需，非运行时权限 -->
     <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <!-- 每日提醒倒计时：提醒前 60 秒拉起短时前台服务持有 CPU，按系统时钟掐点发提醒 -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SHORT_SERVICE" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <!-- 设备重启后接收 BOOT_COMPLETED 以重新绑定通知监听服务 -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
@@ -195,6 +198,12 @@
             android:exported="false"
             android:foregroundServiceType="dataSync|shortService" />
 
+
+        <!-- 每日提醒的倒计时服务：闹钟提前 60 秒唤醒后启动，掐点发正式提醒后自行停止 -->
+        <service
+            android:name=".service.ReminderCountdownService"
+            android:exported="false"
+            android:foregroundServiceType="shortService" />
 
         <receiver
             android:name=".receiver.BootReceiver"

@@ -30,44 +30,135 @@ import org.json.JSONObject
 // （Android 16+ 提升为实时动态胶囊，ColorOS 16 流体云；小米超级岛设备附带岛通知参数）
 object ReminderUtil {
     const val CHANNEL_ID = "parcel_pickup_reminder"
+    // 倒计时胶囊专用通道：无声无震动，只在提醒前 60 秒显示
+    const val COUNTDOWN_CHANNEL_ID = "parcel_pickup_countdown"
     // 流体云岛上的图标在 miui.focus.pics 中的键，与岛参数里的 picInfo.pic 对应
     private const val ISLAND_PIC_LOGO = "miui.focus.pic_logo"
     const val NOTIFICATION_ID = 2001
+    const val COUNTDOWN_NOTIFICATION_ID = 2002
     private const val REQUEST_CODE = 2001
+
+    // 提前叫醒时长：系统闹钟提前这么久唤醒，由倒计时前台服务按系统时钟掐点发正式提醒，
+    // 把系统投递闹钟的延迟（实测一加可达十几秒）消化在这 60 秒里
+    const val LEAD_MS = 60_000L
+    // 闹钟触发时距目标时刻不足这个值就不值得再倒计时，直接按原路径发提醒
+    const val MIN_COUNTDOWN_MS = 1500L
+    // 闹钟比预定唤醒点早到超过这个值视为异常（如系统时钟被调整），不倒计时
+    const val MAX_EARLY_MS = 10_000L
+    private const val DAY_MS = 24 * 60 * 60 * 1000L
+    private const val NOTIFY_ICON = com.xxxx.parcel.R.drawable.ic_notification_logo
 
     fun isEnabled(context: Context): Boolean =
         context.getSharedPreferences("parcel_prefs", Context.MODE_PRIVATE)
             .getBoolean("remind_enabled", false)
 
-    fun getRemindHour(context: Context): Int =
-        context.getSharedPreferences("parcel_prefs", Context.MODE_PRIVATE)
-            .getInt("remind_hour", 18)
+    // 每日提醒时间点（时, 分），最多 MAX_REMIND_TIMES 个。
+    // 旧版只存单个时间（remind_hour/remind_minute），首次读取时迁移成列表
+    const val MAX_REMIND_TIMES = 5
+    // 闹钟 PendingIntent 里携带本次目标时间（毫秒），接收器据此判断是哪个时间点
+    const val EXTRA_TARGET = "target"
 
-    fun getRemindMinute(context: Context): Int =
-        context.getSharedPreferences("parcel_prefs", Context.MODE_PRIVATE)
-            .getInt("remind_minute", 0)
-
-    fun saveReminder(context: Context, enabled: Boolean, hour: Int, minute: Int) {
-        context.getSharedPreferences("parcel_prefs", Context.MODE_PRIVATE).edit()
-            .putBoolean("remind_enabled", enabled)
-            .putInt("remind_hour", hour)
-            .putInt("remind_minute", minute)
-            .apply()
-        schedule(context)
+    fun getRemindTimes(context: Context): List<Pair<Int, Int>> {
+        val prefs = context.getSharedPreferences("parcel_prefs", Context.MODE_PRIVATE)
+        val stored = prefs.getString("remind_times", null)
+        if (stored != null) {
+            return stored.split(",").mapNotNull { item ->
+                val parts = item.split(":")
+                val hour = parts.getOrNull(0)?.toIntOrNull() ?: return@mapNotNull null
+                val minute = parts.getOrNull(1)?.toIntOrNull() ?: return@mapNotNull null
+                if (hour in 0..23 && minute in 0..59) hour to minute else null
+            }.ifEmpty { listOf(18 to 0) }
+        }
+        val legacy = if (prefs.contains("remind_hour")) {
+            listOf(prefs.getInt("remind_hour", 18).coerceIn(0, 23) to prefs.getInt("remind_minute", 0).coerceIn(0, 59))
+        } else {
+            listOf(18 to 0)
+        }
+        prefs.edit().putString("remind_times", formatTimes(legacy)).remove("remind_hour").remove("remind_minute").apply()
+        return legacy
     }
 
-    // 下一次触发时间：今天该时间点，已过则明天
-    fun nextTriggerTime(hour: Int, minute: Int): Long {
-        val cal = java.util.Calendar.getInstance().apply {
+    fun saveRemindTimes(context: Context, times: List<Pair<Int, Int>>) {
+        val sorted = times.distinct().sortedBy { it.first * 60 + it.second }.take(MAX_REMIND_TIMES)
+        context.getSharedPreferences("parcel_prefs", Context.MODE_PRIVATE).edit()
+            .putString("remind_times", formatTimes(sorted))
+            .apply()
+        schedule(context, immediate = true)
+    }
+
+    private fun formatTimes(times: List<Pair<Int, Int>>): String =
+        times.joinToString(",") { String.format("%02d:%02d", it.first, it.second) }
+
+    // 精确提醒开关（默认关）：开启后提前 60 秒唤醒并倒计时掐点，关闭则由系统闹钟在设定时间直接触发
+    fun isPrecise(context: Context): Boolean =
+        context.getSharedPreferences("parcel_prefs", Context.MODE_PRIVATE)
+            .getBoolean("remind_precise", false)
+
+    fun savePrecise(context: Context, enabled: Boolean) {
+        context.getSharedPreferences("parcel_prefs", Context.MODE_PRIVATE).edit()
+            .putBoolean("remind_precise", enabled)
+            .apply()
+        schedule(context, immediate = true)
+    }
+
+    fun saveReminderEnabled(context: Context, enabled: Boolean) {
+        context.getSharedPreferences("parcel_prefs", Context.MODE_PRIVATE).edit()
+            .putBoolean("remind_enabled", enabled)
+            .apply()
+        schedule(context, immediate = true)
+    }
+
+    // 今天设定时刻（0 秒 0 毫秒），不管是否已过
+    fun targetTimeToday(hour: Int, minute: Int): Long =
+        java.util.Calendar.getInstance().apply {
             set(java.util.Calendar.HOUR_OF_DAY, hour)
             set(java.util.Calendar.MINUTE, minute)
             set(java.util.Calendar.SECOND, 0)
             set(java.util.Calendar.MILLISECOND, 0)
+        }.timeInMillis
+
+    // 所有提醒时间里最早的下一次唤醒点：返回（唤醒时刻, 对应的目标时刻）。
+    // 唤醒点 = 目标时刻前 leadMs；已过则顺延到明天。
+    // immediate：设置页/启动/开机调用时，若目标就在 60 秒内则立刻唤醒一次，由接收器走倒计时
+    private fun nextWake(times: List<Pair<Int, Int>>, immediate: Boolean, leadMs: Long): Pair<Long, Long> {
+        val now = System.currentTimeMillis()
+        var bestWake = Long.MAX_VALUE
+        var bestTarget = 0L
+        for ((hour, minute) in times) {
+            val today = targetTimeToday(hour, minute)
+            val wake = today - leadMs
+            val (nextWake, target) = when {
+                wake > now -> wake to today
+                immediate && leadMs > 0 && today > now -> now to today
+                else -> (wake + DAY_MS) to (today + DAY_MS)
+            }
+            if (nextWake < bestWake) {
+                bestWake = nextWake
+                bestTarget = target
+            }
         }
-        if (cal.timeInMillis <= System.currentTimeMillis()) {
-            cal.add(java.util.Calendar.DAY_OF_YEAR, 1)
+        return bestWake to bestTarget
+    }
+
+    // 离 timeMillis 最近的提醒目标时刻（今天或明天的设定时间），闹钟没带目标时间时兜底用
+    fun nearestTarget(context: Context, timeMillis: Long): Long {
+        val candidates = getRemindTimes(context).flatMap { (hour, minute) ->
+            val today = targetTimeToday(hour, minute)
+            listOf(today, today + DAY_MS)
         }
-        return cal.timeInMillis
+        return candidates.minByOrNull { kotlin.math.abs(it - timeMillis) } ?: timeMillis
+    }
+
+    // 系统时钟文本，withMillis 时精确到毫秒
+    fun formatClock(timeMillis: Long, withMillis: Boolean = false): String {
+        val cal = java.util.Calendar.getInstance().apply { timeInMillis = timeMillis }
+        val base = String.format(
+            "%02d:%02d:%02d",
+            cal.get(java.util.Calendar.HOUR_OF_DAY),
+            cal.get(java.util.Calendar.MINUTE),
+            cal.get(java.util.Calendar.SECOND)
+        )
+        return if (withMillis) base + String.format(".%03d", cal.get(java.util.Calendar.MILLISECOND)) else base
     }
 
     // 能否精确触发：Android 12+ 需系统「闹钟和提醒」权限（应用不能代开，只能引导用户去设置页）
@@ -92,15 +183,18 @@ object ReminderUtil {
         }
     }
 
-    // 按设置安排/取消每日提醒：允许时用精确闹钟准点触发，否则退化为非精确（可能延迟几分钟）
-    fun schedule(context: Context) {
+    // 按设置安排/取消每日提醒：取所有时间里最早的一个；开启精确时钟时用精确闹钟在目标前 60 秒唤醒，
+    // 否则直接排在设定时间；不允许精确闹钟时退化为非精确（可能延迟几分钟）。
+    // 接收器里传 immediate=false：此时当前时间点的唤醒点刚到，必须排到下一个，否则会立刻再次触发
+    fun schedule(context: Context, immediate: Boolean = true) {
         val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-        val pi = alarmPendingIntent(context)
         if (!isEnabled(context)) {
-            am.cancel(pi)
+            am.cancel(alarmPendingIntent(context, 0L))
             return
         }
-        val trigger = nextTriggerTime(getRemindHour(context), getRemindMinute(context))
+        val leadMs = if (isPrecise(context)) LEAD_MS else 0L
+        val (trigger, target) = nextWake(getRemindTimes(context), immediate, leadMs)
+        val pi = alarmPendingIntent(context, target)
         if (canScheduleExact(context)) {
             try {
                 am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, trigger, pi)
@@ -111,11 +205,11 @@ object ReminderUtil {
         am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, trigger, pi)
     }
 
-    private fun alarmPendingIntent(context: Context): PendingIntent =
+    private fun alarmPendingIntent(context: Context, target: Long): PendingIntent =
         PendingIntent.getBroadcast(
             context,
             REQUEST_CODE,
-            Intent(context, ReminderReceiver::class.java),
+            Intent(context, ReminderReceiver::class.java).putExtra(EXTRA_TARGET, target),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
@@ -204,25 +298,14 @@ object ReminderUtil {
         }
         // 小图标用应用 logo：流体云胶囊/超级岛取的就是小图标，厂商系统会原样显示彩色 logo；
         // 原生系统状态栏只取透明度，会显示为 logo 的单色剪影
-        val icon = com.xxxx.parcel.R.drawable.ic_notification_logo
         val notification = if (Build.VERSION.SDK_INT >= 36) {
             // 实时动态要求：标准/BigTextStyle、ongoing、有 contentTitle、无自定义视图
-            Notification.Builder(context, CHANNEL_ID)
-                .setSmallIcon(icon)
-                // 强调色设为紫色：胶囊/流体云背景与文字颜色由系统控制，渐变不可自定义，此为 best-effort
-                .setColor(0xFF6750A4.toInt())
+            liveBuilder(context, CHANNEL_ID)
                 .setContentTitle(title)
-                // 通知栏显示应用 logo：不设 largeIcon 时系统会拿单色小图标顶上
-                .setLargeIcon(Icon.createWithResource(context, icon))
                 .setContentText(lines.first())
                 .setStyle(Notification.BigTextStyle().bigText(fullText))
                 .setContentIntent(openIntent)
-                .setOngoing(true)
-                .setCategory(Notification.CATEGORY_REMINDER)
-                .setShowWhen(false)
                 .setShortCriticalText("${count}件待取")
-                // Notification.EXTRA_REQUEST_PROMOTED_ONGOING 的值（本机 SDK 未导出常量，直接写字面量）
-                .addExtras(Bundle().apply { putBoolean("android.requestPromotedOngoing", true) })
                 .addExtras(islandExtra)
                 .build()
         } else {
@@ -310,6 +393,72 @@ object ReminderUtil {
 
     fun cancelNotification(context: Context) {
         NotificationManagerCompat.from(context).cancel(NOTIFICATION_ID)
+    }
+
+    // Android 16+ 实时动态通知的公共部分：logo 小图标、强调色、ongoing、请求提升为胶囊。
+    // 小图标用应用 logo：流体云胶囊/超级岛取的就是小图标，厂商系统会原样显示彩色 logo；
+    // 原生系统状态栏只取透明度，会显示为 logo 的单色剪影
+    private fun liveBuilder(context: Context, channelId: String): Notification.Builder =
+        Notification.Builder(context, channelId)
+            .setSmallIcon(NOTIFY_ICON)
+            // 强调色设为紫色：胶囊/流体云背景与文字颜色由系统控制，渐变不可自定义，此为 best-effort
+            .setColor(0xFF6750A4.toInt())
+            // 通知栏显示应用 logo：不设 largeIcon 时系统会拿单色小图标顶上
+            .setLargeIcon(Icon.createWithResource(context, NOTIFY_ICON))
+            .setOngoing(true)
+            .setCategory(Notification.CATEGORY_REMINDER)
+            .setShowWhen(false)
+            // Notification.EXTRA_REQUEST_PROMOTED_ONGOING 的值（本机 SDK 未导出常量，直接写字面量）
+            .addExtras(Bundle().apply { putBoolean("android.requestPromotedOngoing", true) })
+
+    // 倒计时胶囊：提醒前 60 秒由倒计时服务每秒调用，胶囊上显示系统时钟；无声、只提示一次，到点后被正式提醒替换。
+    // target 是本次的目标时刻，用于标题里的「即将提醒 HH:MM」
+    fun postCountdown(context: Context, clock: String, target: Long) {
+        if (!canPostNotifications(context)) return
+        try {
+            NotificationManagerCompat.from(context).notify(COUNTDOWN_NOTIFICATION_ID, countdownNotification(context, clock, target))
+        } catch (_: SecurityException) {
+        }
+    }
+
+    fun countdownNotification(context: Context, clock: String, target: Long): Notification {
+        val nm = context.getSystemService(NotificationManager::class.java)
+        if (Build.VERSION.SDK_INT >= 26 && nm?.getNotificationChannel(COUNTDOWN_CHANNEL_ID) == null) {
+            nm?.createNotificationChannel(
+                NotificationChannel(COUNTDOWN_CHANNEL_ID, "提醒倒计时", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                    setSound(null, null)
+                    enableVibration(false)
+                    enableLights(false)
+                    setShowBadge(false)
+                }
+            )
+        }
+        val title = "即将提醒 " + formatClock(target)
+        return if (Build.VERSION.SDK_INT >= 36) {
+            liveBuilder(context, COUNTDOWN_CHANNEL_ID)
+                .setContentTitle(title)
+                .setContentText(clock)
+                .setStyle(Notification.BigTextStyle().bigText(clock))
+                .setOnlyAlertOnce(true)
+                .setShortCriticalText(clock)
+                .build()
+        } else {
+            NotificationCompat.Builder(context, COUNTDOWN_CHANNEL_ID)
+                .setSmallIcon(NOTIFY_ICON)
+                .setColor(0xFF6750A4.toInt())
+                .setContentTitle(title)
+                .setContentText(clock)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setSilent(true)
+                .setCategory(NotificationCompat.CATEGORY_REMINDER)
+                .setPriority(NotificationCompat.PRIORITY_LOW)
+                .build()
+        }
+    }
+
+    fun cancelCountdown(context: Context) {
+        NotificationManagerCompat.from(context).cancel(COUNTDOWN_NOTIFICATION_ID)
     }
 
     // 实时动态（状态栏胶囊 / ColorOS 流体云）是否已允许：Android 16+ 且用户未在系统设置里关闭。

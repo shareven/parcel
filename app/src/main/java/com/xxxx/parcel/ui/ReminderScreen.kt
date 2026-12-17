@@ -6,13 +6,20 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -26,11 +33,15 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
@@ -38,6 +49,8 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.navigation.NavController
 import com.xxxx.parcel.util.ReminderUtil
+import kotlinx.coroutines.delay
+import java.util.Calendar
 
 // 每日提醒设置页：从设置页「功能」栏进入，也可加入首页右上角菜单
 @OptIn(ExperimentalMaterial3Api::class)
@@ -48,11 +61,13 @@ fun ReminderScreen(
     isSeniorMode: Boolean
 ) {
     var remindEnabled by remember { mutableStateOf(ReminderUtil.isEnabled(context)) }
-    var remindHour by remember { mutableStateOf(ReminderUtil.getRemindHour(context)) }
-    var remindMinute by remember { mutableStateOf(ReminderUtil.getRemindMinute(context)) }
+    var remindTimes by remember { mutableStateOf(ReminderUtil.getRemindTimes(context)) }
+    // 正在编辑的时间点下标，-1 表示新增
+    var editingIndex by remember { mutableStateOf(-1) }
     var promotedAllowed by remember { mutableStateOf(ReminderUtil.canPostPromoted(context)) }
     var exactAllowed by remember { mutableStateOf(ReminderUtil.canScheduleExact(context)) }
     var showTimePicker by remember { mutableStateOf(false) }
+    var precise by remember { mutableStateOf(ReminderUtil.isPrecise(context)) }
     var pendingEnableReminder by remember { mutableStateOf(false) }
     // 开启每日提醒后弹出实时动态（胶囊）引导
     var showLiveGuideDialog by remember { mutableStateOf(false) }
@@ -76,7 +91,7 @@ fun ReminderScreen(
             pendingEnableReminder = false
             if (granted) {
                 remindEnabled = true
-                ReminderUtil.saveReminder(context, true, remindHour, remindMinute)
+                ReminderUtil.saveReminderEnabled(context, true)
                 showLiveGuideDialog = Build.VERSION.SDK_INT >= 36
             }
         }
@@ -122,20 +137,55 @@ fun ReminderScreen(
                             permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                         } else {
                             remindEnabled = true
-                            ReminderUtil.saveReminder(context, true, remindHour, remindMinute)
+                            ReminderUtil.saveReminderEnabled(context, true)
                             showLiveGuideDialog = Build.VERSION.SDK_INT >= 36
                         }
                     } else {
                         remindEnabled = false
-                        ReminderUtil.saveReminder(context, false, remindHour, remindMinute)
+                        ReminderUtil.saveReminderEnabled(context, false)
                     }
                 }
                 if (remindEnabled) {
-                    SettingEntryRow(
-                        "提醒时间", "每天这个时间检查未取快递并提醒一次",
-                        String.format("%02d:%02d", remindHour, remindMinute), isSeniorMode,
-                        EntryTrailing.DROPDOWN
-                    ) { showTimePicker = true }
+                    remindTimes.forEachIndexed { index, time ->
+                        ReminderTimeRow(
+                            index, time, isSeniorMode, canDelete = remindTimes.size > 1,
+                            onEdit = {
+                                editingIndex = index
+                                showTimePicker = true
+                            },
+                            onDelete = {
+                                val remaining = remindTimes.filterIndexed { i, _ -> i != index }
+                                remindTimes = remaining
+                                ReminderUtil.saveRemindTimes(context, remaining)
+                            }
+                        )
+                    }
+                    if (remindTimes.size < ReminderUtil.MAX_REMIND_TIMES) {
+                        SettingEntryRow(
+                            "添加时间点", "每天最多 ${ReminderUtil.MAX_REMIND_TIMES} 个提醒时间，到点各有未取快递才提醒",
+                            null, isSeniorMode
+                        ) {
+                            editingIndex = -1
+                            showTimePicker = true
+                        }
+                    }
+                    // 精确时钟开关（默认关）：开启后提醒前 60 秒出现倒计时胶囊，按设备系统时钟（到毫秒）掐点发送
+                    var clockText by remember { mutableStateOf(ReminderUtil.formatClock(System.currentTimeMillis(), true)) }
+                    LaunchedEffect(precise) {
+                        while (precise) {
+                            clockText = ReminderUtil.formatClock(System.currentTimeMillis(), true)
+                            delay(50)
+                        }
+                    }
+                    SettingToggleRow(
+                        "精确时钟",
+                        if (precise) "提醒前 60 秒出现倒计时胶囊，按系统时钟掐点发送（$clockText）"
+                        else "由系统闹钟直接触发，部分手机可能晚几十秒；开启后提前 60 秒倒计时掐点发送",
+                        precise, isSeniorMode
+                    ) { enabled ->
+                        precise = enabled
+                        ReminderUtil.savePrecise(context, enabled)
+                    }
                     // 实时动态开关由系统持有，应用不能代开：按品牌显示名称与路径，引导用户去系统设置里开启
                     if (Build.VERSION.SDK_INT >= 36) {
                         SettingEntryRow(
@@ -176,26 +226,77 @@ fun ReminderScreen(
     }
 
     if (showTimePicker) {
-        val tpState = rememberTimePickerState(
-            initialHour = remindHour,
-            initialMinute = remindMinute,
-            is24Hour = true
+        // 按编辑的时间点重建选择器，否则会记住上一次打开时的初始值
+        key(editingIndex) {
+            val editing = remindTimes.getOrNull(editingIndex)
+            val now = Calendar.getInstance()
+            val tpState = rememberTimePickerState(
+                initialHour = editing?.first ?: now.get(Calendar.HOUR_OF_DAY),
+                initialMinute = editing?.second ?: now.get(Calendar.MINUTE),
+                is24Hour = true
+            )
+            AlertDialog(
+                onDismissRequest = { showTimePicker = false },
+                title = { Text(if (editing != null) "提醒时间" else "添加时间点") },
+                text = { TimePicker(state = tpState) },
+                confirmButton = {
+                    TextButton(onClick = {
+                        // 改成已有的时间等于去重；保存时会排序并去重
+                        val updated = if (editing != null) {
+                            remindTimes - editing + (tpState.hour to tpState.minute)
+                        } else {
+                            remindTimes + (tpState.hour to tpState.minute)
+                        }
+                        remindTimes = updated.distinct().sortedBy { it.first * 60 + it.second }
+                        ReminderUtil.saveRemindTimes(context, updated)
+                        showTimePicker = false
+                    }) { Text("确定") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showTimePicker = false }) { Text("取消") }
+                }
+            )
+        }
+    }
+}
+
+// 单个提醒时间行：点整行修改，右侧叉号删除（至少保留一个时间）
+@Composable
+private fun ReminderTimeRow(
+    index: Int, time: Pair<Int, Int>, isSeniorMode: Boolean, canDelete: Boolean,
+    onEdit: () -> Unit, onDelete: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onEdit)
+            .padding(horizontal = 16.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                if (index == 0) "提醒时间" else "提醒时间 ${index + 1}",
+                style = if (isSeniorMode) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                "每天这个时间检查未取快递并提醒一次",
+                style = if (isSeniorMode) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Spacer(Modifier.width(12.dp))
+        Text(
+            String.format("%02d:%02d", time.first, time.second),
+            style = if (isSeniorMode) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.primary
         )
-        AlertDialog(
-            onDismissRequest = { showTimePicker = false },
-            title = { Text("提醒时间") },
-            text = { TimePicker(state = tpState) },
-            confirmButton = {
-                TextButton(onClick = {
-                    remindHour = tpState.hour
-                    remindMinute = tpState.minute
-                    ReminderUtil.saveReminder(context, remindEnabled, remindHour, remindMinute)
-                    showTimePicker = false
-                }) { Text("确定") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showTimePicker = false }) { Text("取消") }
+        Icon(Icons.Filled.ArrowDropDown, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (canDelete) {
+            IconButton(onClick = onDelete) {
+                Icon(Icons.Outlined.Close, contentDescription = "删除这个提醒时间")
             }
-        )
+        }
     }
 }
