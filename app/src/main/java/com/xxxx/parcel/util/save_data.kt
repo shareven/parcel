@@ -295,6 +295,7 @@ private val NEW_FEATURES: Map<String, NewFeature> = mapOf(
     // 功能
     "add_sms" to NewFeature(tab = 1, sinceVersion = 73),         // 添加取件码
     "reminder" to NewFeature(tab = 1, sinceVersion = 73),        // 每日提醒
+    "share_all" to NewFeature(tab = 1, sinceVersion = 73),       // 分享所有待取包裹
 )
 
 // 当前登记为新功能的条目 key；指定 tab 时只返回该分栏内的，供 Tab 标题汇总显示红点

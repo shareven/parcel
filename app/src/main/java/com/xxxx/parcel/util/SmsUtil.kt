@@ -7,6 +7,7 @@ import android.net.Uri
 import android.util.Log
 import android.widget.Toast
 import androidx.core.net.toUri
+import com.xxxx.parcel.model.ParcelData
 import com.xxxx.parcel.model.SmsModel
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -153,15 +154,53 @@ const val LOCKER_PREFIXED_CODE_CORE =
 // 取件码关键词之后紧贴"柜号+取件码"（如"取件码 6号柜713959"）时，用于拆出真实取件码与柜号
 val lockerPrefixedCodeRegex: Regex = Regex(LOCKER_PREFIXED_CODE_CORE)
 
-// 识别"N号柜+取件码"清单，单条或多条均可，如 "6号柜756412，6号柜534065\n6号柜414694，1号柜144450"。
-// 返回 取件码 to 柜号地址（中文数字柜号已归一化）列表；不符合该格式返回空列表
+// "取件码+地址"条目：整行须为「取件码X，包裹已到Y」（与本应用自定义取件短信正文一致），Y 为不含逗号的任意地址，驿站等无柜号地址也可表达
+private val structuredEntryRegex = Regex("""^取件码\s*[:：]?\s*([A-Za-z0-9\s\-*—_]+?)\s*，包裹已到\s*([^，,；;]+?)\s*$""")
+
+// 识别取件码清单，单条或多条均可，返回 取件码 to 地址 列表（中文数字柜号已归一化）；不符合清单格式返回空列表。
+// 两种格式："N号柜+取件码"（如 "6号柜756412，6号柜534065\n6号柜414694，1号柜144450"，条目之间换行、逗号、顿号、空格分隔均可），
+// 或每行一条「取件码X，包裹已到Y」（地址任意）。所有非空行都须符合后一种格式，防止把含该句式的真实短信误判为多条清单
 fun parseLockerEntries(text: String): List<Pair<String, String>> {
     val matches = lockerEntryRegex.findAll(text).toList()
-    if (matches.isEmpty()) return emptyList()
-    val remainder = lockerEntryRegex.replace(text, "")
-    if (!onlyDelimitersRegex.matches(remainder)) return emptyList()
-    val normalizer = SmsParser()
-    return matches.map { m ->
-        m.groupValues[3] to normalizer.normalizeLockerNumber(m.groupValues[1]) + m.groupValues[2]
+    if (matches.isNotEmpty()) {
+        val remainder = lockerEntryRegex.replace(text, "")
+        if (onlyDelimitersRegex.matches(remainder)) {
+            val normalizer = SmsParser()
+            return matches.map { m ->
+                m.groupValues[3] to normalizer.normalizeLockerNumber(m.groupValues[1]) + m.groupValues[2]
+            }
+        }
     }
+    val lines = text.lines().map { it.trim() }.filter { it.isNotEmpty() }
+    val found = lines.mapNotNull { structuredEntryRegex.find(it) }
+    return if (found.size == lines.size) found.map { it.groupValues[1].trim() to it.groupValues[2].trim() } else emptyList()
+}
+
+// 分享清单中单个取件码需与 SmsParser.codePattern 的取件码格式一致（至少 2 位，仅字母数字、空格及 - * — _），否则对方保存后无法解析
+private val shareEntryCodeRegex = Regex("""^[A-Za-z0-9\s\-*—_]{2,}$""")
+
+// 所有待取包裹的分享内容：text 为可被 parseLockerEntries 识别的清单，excludedCount 为取件码格式不支持而未包含的取件码数
+data class PendingShareText(val text: String, val includedCount: Int, val excludedCount: Int)
+
+// 汇总所有未取件的取件码为每行一条「取件码X，包裹已到Y」（与本应用自定义取件短信正文一致），与 parseLockerEntries 的识别格式一致，
+// 微信分享后对方的通知监听可逐条自动保存。柜号地址统一用「N号柜」；无柜号地址（驿站等）直接用取件码的原始地址（SmsData.address 不含地址归类）
+fun buildPendingShareText(parcels: List<ParcelData>): PendingShareText {
+    val entries = mutableListOf<String>()
+    var excluded = 0
+    parcels.forEach { parcel ->
+        parcel.smsDataList.filterNot { it.isCompleted }.forEach { smsData ->
+            val address = if (smsData.lockerNumber.isNotEmpty()) "${smsData.lockerNumber}号柜"
+            else smsData.address.replace(Regex("[，,；;]"), "").trim()
+            // 一条短信可能含多个取件码，按解析时的 ", " 分隔拆开逐条输出
+            smsData.code.split(", ").forEach { code ->
+                val trimmed = code.trim()
+                if (address.isNotEmpty() && shareEntryCodeRegex.matches(trimmed)) {
+                    entries.add("取件码$trimmed，包裹已到$address")
+                } else {
+                    excluded++
+                }
+            }
+        }
+    }
+    return PendingShareText(entries.joinToString("\n"), entries.size, excluded)
 }

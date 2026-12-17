@@ -281,6 +281,14 @@ fun SettingsScreen(
                                 ) {
                                     dismissNewFeature("add_sms") { navController.navigate("add_custom_sms/ ") }
                                 }
+                                // 所有未取件的取件码汇总成一段文字，对方通过微信通知监听自动保存
+                                SettingEntryRow(
+                                    "分享所有待取包裹", "汇总所有未取件的取件码，复制或微信分享给家人",
+                                    null, isSeniorMode,
+                                    showDot = "share_all" in unseenFeatures
+                                ) {
+                                    dismissNewFeature("share_all") { navController.navigate("share_all") }
+                                }
                                 SettingEntryRow("淘宝身份码", "打开淘宝身份码页面", null, isSeniorMode) {
                                     openTaobaoIdentityEntry(context)
                                 }

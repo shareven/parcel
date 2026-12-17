@@ -43,6 +43,7 @@ import com.xxxx.parcel.ui.MenuEditorScreen
 import com.xxxx.parcel.ui.ReminderScreen
 import com.xxxx.parcel.ui.RulesScreen
 import com.xxxx.parcel.ui.SettingsScreen
+import com.xxxx.parcel.ui.ShareAllScreen
 import com.xxxx.parcel.ui.SuccessSmsScreen
 import com.xxxx.parcel.ui.UseNotificationScreen
 import com.xxxx.parcel.ui.theme.ParcelTheme
@@ -566,6 +567,9 @@ fun App(
                 }
                 composable("menu_editor") {
                     MenuEditorScreen(context, navController, isSeniorMode)
+                }
+                composable("share_all") {
+                    ShareAllScreen(context, viewModel, navController, isSeniorMode)
                 }
                 composable("fail_sms") {
                     FailSmsScreen(viewModel, navController, isSeniorMode, readAndParseSms)

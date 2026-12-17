@@ -19,6 +19,7 @@ enum class HomeMenuId(val label: String) {
     LOGS("运行日志"),
     PERMISSION_CARD("权限检查卡片"),
     MENU_EDITOR("首页菜单编辑"),
+    SHARE_ALL("分享所有待取包裹"),
 }
 
 // 首页菜单配置：用户在「首页菜单编辑」页选择显示哪些条目及顺序
@@ -26,6 +27,7 @@ object HomeMenuUtil {
     // 首页默认菜单顺序
     val DEFAULT: List<HomeMenuId> = listOf(
         HomeMenuId.ADD_SMS,
+        HomeMenuId.SHARE_ALL,
         HomeMenuId.TAOBAO,
         HomeMenuId.PDD,
         HomeMenuId.NOTIFICATION,

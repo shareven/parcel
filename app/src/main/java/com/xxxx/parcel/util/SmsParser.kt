@@ -33,6 +33,11 @@ class SmsParser {
         """(?i)(?:取件码|提货号|取货码|提货码|凭|签收码)\s*[：:]?\s*""" + LOCKER_PREFIXED_CODE_CORE
     )
 
+    // 本应用生成的自定义取件短信固定格式「取件码X，包裹已到Y」，须位于文本末尾；group1=取件码，group2=地址
+    private val customSmsPattern = Pattern.compile(
+        """【自定义取件短信】取件码\s*[：:]?\s*([A-Za-z0-9\s\-*—_]+?)\s*，包裹已到\s*([^，,；;]+?)\s*$"""
+    )
+
     // 动态规则存储
     private val customAddressPatterns = mutableListOf<String>()
     private val customCodePatterns = mutableListOf<Pattern>()
@@ -144,6 +149,17 @@ class SmsParser {
             }
 
         }
+        // 兜底：本应用生成的自定义取件短信固定格式「取件码X，包裹已到Y」（添加页与通知监听生成），地址任意，无需地址规则即可解析，
+        // 保证分享到其他设备后驿站等无柜号地址仍能识别；仅在常规解析未得到地址时生效，格口号已单独提取时从地址中去掉
+        if (foundAddress.isEmpty()) {
+            val customMatcher = customSmsPattern.matcher(sms)
+            if (customMatcher.find()) {
+                foundCode = customMatcher.group(1)?.trim() ?: ""
+                foundAddress = customMatcher.group(2)?.trim() ?: ""
+                if (compartmentNumber.isNotEmpty()) foundAddress = foundAddress.removeSuffix("${compartmentNumber}格口").trim()
+            }
+        }
+
         foundAddress = foundAddress.replace(Regex("[,，。“”\"'」』]"), "")  // 移除所有标点和符号（含引号类终止符）
         foundAddress = foundAddress.replace("取件", "")  // 移除"取件"
         return ParseResult(

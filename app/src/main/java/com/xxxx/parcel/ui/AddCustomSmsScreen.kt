@@ -65,7 +65,7 @@ fun AddCustomSmsScreen(
     var addressSet by remember { mutableStateOf(address) }
     var isPickupCodeValid by remember { mutableStateOf(true) }
     var validationMessage by remember { mutableStateOf("") }
-    // 多条"柜号+取件码"清单（取件码 to 柜号地址），非空时逐条生成短信
+    // 多条取件码清单（"柜号+取件码" 或 "取件码X，包裹已到Y"，取件码 to 地址），非空时逐条生成短信
     var lockerEntries by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
     // 输入模式：true=按短信处理（保存原文，解析不了也可保存进失败列表），false=按特殊格式处理（生成自定义短信）
     // 打开页面时按剪贴板内容自动判定，可通过底部按钮手动切换
@@ -95,7 +95,7 @@ fun AddCustomSmsScreen(
     // 实时解析输入内容，填充取件码与取件地址（自定义规则同样生效）
     fun parseInput(text: String) {
         val trimmed = text.trim()
-        // 优先识别多条"柜号+取件码"清单（如 "6号柜756412，6号柜534065\n6号柜414694，1号柜144450"）
+        // 优先识别多条取件码清单（"柜号+取件码" 如 "6号柜756412，6号柜534065\n6号柜414694，1号柜144450"，或每行一条 "取件码X，包裹已到Y"）
         val entries = parseLockerEntries(trimmed)
         lockerEntries = entries
         if (entries.isNotEmpty()) {
@@ -163,8 +163,8 @@ fun AddCustomSmsScreen(
     // 将保存的短信内容：短信模式原样保存（含解析不了的短信）；特殊格式按识别结果生成，与首页解析格式一致
     val generatedSmsList = when {
         isSmsMode -> if (sms.isNotEmpty()) listOf("【自定义取件短信】$sms") else emptyList()
-        lockerEntries.isNotEmpty() -> lockerEntries.map { (code, locker) ->
-            "【自定义取件短信】取件码${code}，包裹已到${locker}"
+        lockerEntries.isNotEmpty() -> lockerEntries.map { (code, address) ->
+            "【自定义取件短信】取件码${code}，包裹已到${address}"
         }
         pickupCode.isNotEmpty() && addressSet.isNotEmpty() ->
             listOf("【自定义取件短信】取件码${pickupCode}，包裹已到${addressSet}")
@@ -294,14 +294,14 @@ fun AddCustomSmsScreen(
                     modifier = Modifier.padding(16.dp),
                 ) {
                     if (lockerEntries.isNotEmpty()) {
-                        // 多条"柜号+取件码"清单：逐条列出，保存时生成多条自定义短信
+                        // 多条取件码清单（"柜号+取件码" 或 "取件码X，包裹已到Y"）：逐条列出，保存时生成多条自定义短信
                         Text(
-                            text = "已识别 ${lockerEntries.size} 条柜号取件码（将生成 ${lockerEntries.size} 条短信）：",
+                            text = "已识别 ${lockerEntries.size} 条取件码（将生成 ${lockerEntries.size} 条短信）：",
                             style = MaterialTheme.typography.bodyMedium
                         )
-                        lockerEntries.forEachIndexed { index, (code, locker) ->
+                        lockerEntries.forEachIndexed { index, (code, address) ->
                             Text(
-                                text = "${index + 1}. $locker  取件码 $code",
+                                text = "${index + 1}. $address  取件码 $code",
                                 style = MaterialTheme.typography.bodyMedium,
                                 modifier = Modifier.padding(top = 4.dp)
                             )

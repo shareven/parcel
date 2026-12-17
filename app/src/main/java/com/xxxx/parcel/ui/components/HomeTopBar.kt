@@ -138,6 +138,7 @@ fun HomeTopBar(
                                     HomeMenuId.LOGS -> navController.navigate("logs")
                                     HomeMenuId.PERMISSION_CARD -> PermissionCheckUtil.reset(context)
                                     HomeMenuId.MENU_EDITOR -> navController.navigate("menu_editor")
+                                    HomeMenuId.SHARE_ALL -> navController.navigate("share_all")
                                 }
                             }
                         )
