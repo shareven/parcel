@@ -115,7 +115,7 @@ fun PermissionCheckCard(
             ) { onGoMiuiNotifySms() } else null,
             PermItem(
                 "lock", "锁定后台任务",
-                "在最近任务中锁定本应用，防止被清理",
+                "最近任务中下拉或长按本应用卡片，点击锁定，防止被清理",
                 detectable = false,
                 done = "lock" in handled
             ) { showLockGuide = true },
