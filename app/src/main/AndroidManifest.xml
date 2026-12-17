@@ -29,11 +29,15 @@
     <uses-permission android:name="android.permission.READ_SMS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Android 16 实时动态（状态栏胶囊，ColorOS 16 上映射为流体云）所需，非运行时权限 -->
+    <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
 
     <!-- 设备重启后接收 BOOT_COMPLETED 以重新绑定通知监听服务 -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- 精确闹钟：未取件提醒准点触发（Android 12+ 需用户在系统设置里允许「闹钟和提醒」） -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" />
 
     <!-- 添加存储权限 -->
@@ -72,6 +76,8 @@
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
                 <action android:name="com.xxxx.parcel.CUSTOM_SMS_ADDED" />
+                <!-- 小部件行尾勾选圈：标记已取件（由 ParcelWidget 统一处理并刷新全部小部件） -->
+                <action android:name="com.xxxx.parcel.WIDGET_MARK_DONE" />
             </intent-filter>
         </receiver>
         <receiver
@@ -199,6 +205,11 @@
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
+
+        <!-- 每日未取件提醒 -->
+        <receiver
+            android:name=".receiver.ReminderReceiver"
+            android:exported="false" />
 
 
         <!-- 小部件服务 -->

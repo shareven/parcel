@@ -41,11 +41,18 @@ import androidx.navigation.NavController
 import com.xxxx.parcel.R
 import com.xxxx.parcel.model.ParcelData
 import com.xxxx.parcel.model.SmsData
+import com.xxxx.parcel.util.SHOW_COMPLETED_ALWAYS
+import com.xxxx.parcel.util.SHOW_COMPLETED_HIDE_10MIN
+import com.xxxx.parcel.util.SHOW_COMPLETED_HIDE_1H
+import com.xxxx.parcel.util.completedKey
 import com.xxxx.parcel.util.formatPickupCode
+import com.xxxx.parcel.util.getCompletedAtMap
 import com.xxxx.parcel.util.getAddressMappings
 import com.xxxx.parcel.util.getCodeNotes
+import com.xxxx.parcel.util.isCompletedHidden
 import com.xxxx.parcel.util.saveCodeNote
 import com.xxxx.parcel.viewmodel.ParcelViewModel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
@@ -54,9 +61,11 @@ fun HorizontalList(
     viewModel: ParcelViewModel,
     navController: NavController,
     updateAllWidget: () -> Unit,
-    showCompleted: Boolean,
-    showCodeTime: Boolean,
+    showCompletedMode: Int,
+    codeTimeMode: Int,
     showCompartment: Boolean = true,
+    completedAt: Map<String, Long> = emptyMap(),
+    nowMillis: Long = 0L,
     parcelsData: List<ParcelData>,
     expandedStates: androidx.compose.runtime.MutableState<MutableMap<String, Boolean>>,
     selectedTabIndex: Int,
@@ -127,9 +136,11 @@ fun HorizontalList(
                         viewModel = viewModel,
                         navController = navController,
                         updateAllWidget = updateAllWidget,
-                        showCompleted = showCompleted,
-                        showCodeTime = showCodeTime,
+                        showCompletedMode = showCompletedMode,
+                        codeTimeMode = codeTimeMode,
                         showCompartment = showCompartment,
+                        completedAt = completedAt,
+                        nowMillis = nowMillis,
                         parcelData = parcel,
                         expandedStates = expandedStates,
                         isExpanded = isExpanded,
@@ -153,8 +164,8 @@ fun ParcelList(
     viewModel: ParcelViewModel,
     navController: NavController,
     updateAllWidget: () -> Unit,
-    showCompleted: Boolean,
-    showCodeTime: Boolean,
+    showCompletedMode: Int,
+    codeTimeMode: Int,
     showCompartment: Boolean = true,
     isHorizontalLayout: Boolean = false,
     selectedTabIndex: Int = 0,
@@ -164,8 +175,19 @@ fun ParcelList(
     isTimeSort: Boolean = false,
 ) {
     val parcelsData by viewModel.parcelsData.collectAsState()
-    val filteredParcelsData = if (showCompleted) parcelsData else parcelsData.filter { parcel ->
-        parcel.smsDataList.any { !it.isCompleted }
+    // 完成时刻与「当前时刻」：自动隐藏模式下到期后已取件码隐藏，每 30 秒刷新一次
+    val completedAt = getCompletedAtMap(context)
+    var nowMillis by remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(showCompletedMode) {
+        while (showCompletedMode == SHOW_COMPLETED_HIDE_10MIN || showCompletedMode == SHOW_COMPLETED_HIDE_1H) {
+            delay(30_000L)
+            nowMillis = System.currentTimeMillis()
+        }
+    }
+    val filteredParcelsData = if (showCompletedMode == SHOW_COMPLETED_ALWAYS) parcelsData else parcelsData.filter { parcel ->
+        parcel.smsDataList.any {
+            !it.isCompleted || !isCompletedHidden(showCompletedMode, completedAt[completedKey(it.sms)], nowMillis)
+        }
     }
     val expandedStates = remember { mutableStateOf(mutableMapOf<String, Boolean>()) }
     var currentTabIndex by remember { mutableStateOf(selectedTabIndex) }
@@ -212,9 +234,11 @@ fun ParcelList(
             viewModel = viewModel,
             navController = navController,
             updateAllWidget = updateAllWidget,
-            showCompleted = showCompleted,
-            showCodeTime = showCodeTime,
+            showCompletedMode = showCompletedMode,
+            codeTimeMode = codeTimeMode,
             showCompartment = showCompartment,
+            completedAt = completedAt,
+            nowMillis = nowMillis,
             parcelsData = orderedParcelsData,
             expandedStates = expandedStates,
             selectedTabIndex = currentTabIndex,
@@ -250,9 +274,11 @@ fun ParcelList(
                     viewModel = viewModel,
                     navController = navController,
                     updateAllWidget = updateAllWidget,
-                    showCompleted = showCompleted,
-                    showCodeTime = showCodeTime,
+                    showCompletedMode = showCompletedMode,
+                    codeTimeMode = codeTimeMode,
                     showCompartment = showCompartment,
+                    completedAt = completedAt,
+                    nowMillis = nowMillis,
                     parcelData = result,
                     expandedStates = expandedStates,
                     isExpanded = isExpanded,

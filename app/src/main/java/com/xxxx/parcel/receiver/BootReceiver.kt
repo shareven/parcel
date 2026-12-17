@@ -11,6 +11,7 @@ import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import com.xxxx.parcel.service.ParcelNotificationListenerService
+import com.xxxx.parcel.util.ReminderUtil
 import com.xxxx.parcel.widget.ParcelWidget
 import com.xxxx.parcel.widget.ParcelWidgetLarge
 import com.xxxx.parcel.widget.ParcelWidgetXL
@@ -23,6 +24,8 @@ class BootReceiver : BroadcastReceiver() {
         if (action == Intent.ACTION_BOOT_COMPLETED ||
             action == Intent.ACTION_USER_UNLOCKED ||
             action == Intent.ACTION_MY_PACKAGE_REPLACED) {
+            // 重启/升级后恢复每日未取件提醒
+            ReminderUtil.schedule(context)
             val enabled = NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)
             if (!enabled) return
             try {

@@ -123,6 +123,20 @@ fun formatPickupCode(code: String): String {
     }.joinToString(", ")
 }
 
+// 滞留时长：3小时前 / 1天5小时前 / 7天3小时前；不足 1 小时显示分钟
+fun formatStayDuration(diffMillis: Long): String {
+    val minutes = (diffMillis / 60_000L).coerceAtLeast(0)
+    val days = (minutes / 60 / 24).toInt()
+    val hours = ((minutes / 60) % 24).toInt()
+    return when {
+        minutes < 1 -> "刚刚"
+        minutes < 60 -> "${minutes}分钟前"
+        days == 0 -> "${hours}小时前"
+        hours == 0 -> "${days}天前"
+        else -> "${days}天${hours}小时前"
+    }
+}
+
 // 柜号+取件码条目：柜名与 SmsParser.lockerPattern 一致，柜号兼容中文数字与"第"前缀，
 // 可带"取件码"等引导词与冒号；条目之间换行、逗号、顿号、空格分隔均可。取件码至少 4 位，避免把格口号误当取件码
 private val lockerEntryRegex = Regex(

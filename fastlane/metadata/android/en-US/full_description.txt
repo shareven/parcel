@@ -14,6 +14,10 @@ You can add custom rules to improve the parsing effect.
 
 🏷️ Supports address categorization; group multiple addresses under one label for easier viewing.
 
+⏰ Daily reminder: checks for uncollected packages at a fixed time every day and notifies you on time (ColorOS Live Capsule / Xiaomi Super Island).
+
+🧩 Customizable home menu: hide entries you don't need, reorder by long-press drag, with a full-featured settings page.
+
 👴 Supports Senior Mode with large fonts for better accessibility.
 
 📱 Adding Home Screen Widgets: Usually found in the "All Widgets" section—look for "Plugins" or "Android Widgets" at the bottom.

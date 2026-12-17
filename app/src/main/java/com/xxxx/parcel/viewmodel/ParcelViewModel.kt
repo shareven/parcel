@@ -133,6 +133,9 @@ class ParcelViewModel(
         smsParser.preferLockerAddress = enabled
     }
 
+    // 用当前已加载自定义规则的解析器解析文本（供添加页实时预览识别结果）
+    fun parseSms(text: String): SmsParser.ParseResult = smsParser.parseSms(text)
+
 }
 
 

@@ -160,7 +160,7 @@ fun UseNotificationScreen(navController: NavController) {
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("监听第三方app通知") },
+                title = { Text("第三方app通知监听") },
                 navigationIcon = {
                     IconButton(
                         onClick = { navController.navigateUp() },

@@ -132,14 +132,6 @@ object PermissionUtil {
         }
     }
 
-    fun setNotifySmsPromptDismissed(context: Context) {
-        try {
-            context.getSharedPreferences("parcel_prefs", Context.MODE_PRIVATE)
-                .edit { putBoolean("notify_sms_prompt_dismissed", true) }
-        } catch (e: Exception) {
-        }
-    }
-
 }
 // 检测MIUI实际权限状态
 private fun isMiuiSmsGranted(context: Context): Boolean {

@@ -26,7 +26,11 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -37,8 +41,15 @@ import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
 import com.xxxx.parcel.model.ParcelData
 import com.xxxx.parcel.model.SmsData
+import com.xxxx.parcel.util.CODE_TIME_HIDDEN
+import com.xxxx.parcel.util.CODE_TIME_STAY
+import com.xxxx.parcel.util.SHOW_COMPLETED_ALWAYS
+import com.xxxx.parcel.util.SHOW_COMPLETED_HIDE
 import com.xxxx.parcel.util.addCompletedIds
+import com.xxxx.parcel.util.completedKey
 import com.xxxx.parcel.util.formatPickupCode
+import com.xxxx.parcel.util.formatStayDuration
+import com.xxxx.parcel.util.isCompletedHidden
 import com.xxxx.parcel.util.isCustomSms
 import com.xxxx.parcel.util.removeCompletedId
 import com.xxxx.parcel.ui.theme.CustomCodeDark
@@ -46,6 +57,7 @@ import com.xxxx.parcel.ui.theme.CustomCodeDoneDark
 import com.xxxx.parcel.ui.theme.CustomCodeDoneLight
 import com.xxxx.parcel.ui.theme.CustomCodeLight
 import com.xxxx.parcel.viewmodel.ParcelViewModel
+import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -58,9 +70,11 @@ fun AddressCard(
     viewModel: ParcelViewModel,
     navController: NavController,
     updateAllWidget: () -> Unit,
-    showCompleted: Boolean,
-    showCodeTime: Boolean,
+    showCompletedMode: Int,
+    codeTimeMode: Int,
     showCompartment: Boolean = true,
+    completedAt: Map<String, Long> = emptyMap(),
+    nowMillis: Long = 0L,
     parcelData: ParcelData,
     expandedStates: androidx.compose.runtime.MutableState<MutableMap<String, Boolean>>,
     isExpanded: Boolean,
@@ -70,7 +84,12 @@ fun AddressCard(
     codeNotes: Map<String, String> = emptyMap(),
     onLongPressCode: (SmsData) -> Unit = {},
 ) {
-    val isAllCompleted = parcelData.smsDataList.find { !it.isCompleted } == null
+    // 已取件码是否按模式隐藏（不显示 / 到期自动隐藏）
+    fun isHidden(smsData: SmsData): Boolean =
+        smsData.isCompleted && isCompletedHidden(showCompletedMode, completedAt[completedKey(smsData.sms)], nowMillis)
+    // 全部已取（始终显示模式），或全部已取且均已到期隐藏（自动隐藏模式）时，卡片折叠
+    val allDone = parcelData.smsDataList.all { it.isCompleted }
+    val collapseAll = allDone && (showCompletedMode == SHOW_COMPLETED_ALWAYS || parcelData.smsDataList.all { isHidden(it) })
     // 自定义短信的取件码用独立颜色显示，区别于系统短信取件码；已取件时用偏紫的灰色，区别于系统短信的纯灰色
     val isDarkTheme = isSystemInDarkTheme()
     val customCodeColor = if (isDarkTheme) CustomCodeDark else CustomCodeLight
@@ -152,7 +171,8 @@ fun AddressCard(
         }
 
         androidx.compose.animation.AnimatedVisibility(
-            visible = if (showCompleted) (isExpanded || !isAllCompleted) else (!isAllCompleted),
+            visible = if (showCompletedMode == SHOW_COMPLETED_HIDE) !collapseAll
+                      else (isExpanded || !collapseAll),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column {
@@ -162,7 +182,7 @@ fun AddressCard(
                 ) {
                     Column(modifier = Modifier.padding(16.dp)) {
                         displaySmsDataList.forEach { smsData ->
-                            if (!(((!isExpanded) && smsData.isCompleted) || ((!showCompleted) && smsData.isCompleted))) {
+                            if (!(smsData.isCompleted && ((!isExpanded) || isHidden(smsData)))) {
 
                                 Box(modifier = Modifier.padding(vertical = 6.dp)) {
                                     Row(
@@ -244,15 +264,28 @@ fun AddressCard(
                                                     overflow = TextOverflow.Ellipsis
                                                 )
                                             }
-                                            if (showCodeTime) {
-                                                val sdf = remember(isSeniorMode) {
-                                                    SimpleDateFormat(
-                                                        if (isSeniorMode) "MM-dd" else "yyyy-MM-dd HH:mm",
-                                                        Locale.getDefault()
-                                                    )
+                                            if (codeTimeMode != CODE_TIME_HIDDEN) {
+                                                // 滞留时长随时间变化，每分钟刷新一次
+                                                var now by remember { mutableStateOf(System.currentTimeMillis()) }
+                                                LaunchedEffect(codeTimeMode) {
+                                                    while (codeTimeMode == CODE_TIME_STAY) {
+                                                        delay(60_000L)
+                                                        now = System.currentTimeMillis()
+                                                    }
+                                                }
+                                                val timeText = if (codeTimeMode == CODE_TIME_STAY) {
+                                                    formatStayDuration(now - smsData.sms.timestamp)
+                                                } else {
+                                                    val sdf = remember(isSeniorMode) {
+                                                        SimpleDateFormat(
+                                                            if (isSeniorMode) "MM-dd" else "yyyy-MM-dd HH:mm",
+                                                            Locale.getDefault()
+                                                        )
+                                                    }
+                                                    sdf.format(Date(smsData.sms.timestamp))
                                                 }
                                                 Text(
-                                                    text = sdf.format(Date(smsData.sms.timestamp)),
+                                                    text = timeText,
                                                     style = if (isSeniorMode) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.bodySmall,
                                                     color = MaterialTheme.colorScheme.onSecondary
                                                 )

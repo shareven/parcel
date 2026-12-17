@@ -68,8 +68,11 @@ fun removeCompletedId(context: Context, viewModel: ParcelViewModel, sms: SmsMode
     completedIds.remove(key)
     completedIds.remove(sms.id)
     saveCustomList(context, "completedIds", completedIds)
+    removeCompletedAt(context, key, sms.id)
     viewModel.removeCompletedId(key)
     viewModel.removeCompletedId(sms.id)
+    // 取消勾选后待取件数变化，若未取件提醒正在显示则同步更新
+    ReminderUtil.refreshAsync(context)
 }
 
 fun addCompletedIds(context: Context, viewModel: ParcelViewModel, smsList: List<SmsModel>) {
@@ -77,7 +80,11 @@ fun addCompletedIds(context: Context, viewModel: ParcelViewModel, smsList: List<
     val newKeys = smsList.map { "${it.id}_${it.timestamp}" }
     completedIds.addAll(newKeys)
     saveCustomList(context, "completedIds", completedIds)
+    // 记录完成时刻，供「N 分钟后自动隐藏」判断
+    recordCompletedAt(context, newKeys)
     viewModel.addCompletedIds(newKeys)
+    // 标记已取件后同步未取件提醒：全部取完则收起（含状态栏实时动态胶囊），否则更新数量
+    ReminderUtil.refreshAsync(context)
 }
 
 fun getAllSaveData(context: Context, viewModel: ParcelViewModel) {
@@ -124,37 +131,101 @@ fun savePreferLockerAddress(context: Context, prefer: Boolean) {
 }
 
 // ===== 首页显示设置（parcel_prefs） =====
-fun saveShowCompleted(context: Context, show: Boolean) {
+// 已取件取件码的显示：0 始终显示 / 1 不显示 / 2 10 分钟后自动隐藏 / 3 1 小时后自动隐藏
+const val SHOW_COMPLETED_ALWAYS = 0
+const val SHOW_COMPLETED_HIDE = 1
+const val SHOW_COMPLETED_HIDE_10MIN = 2
+const val SHOW_COMPLETED_HIDE_1H = 3
+
+fun saveShowCompletedMode(context: Context, mode: Int) {
     try {
         val prefs = context.getSharedPreferences("parcel_prefs", Context.MODE_PRIVATE)
-        prefs.edit().putBoolean("show_completed_codes", show).apply()
+        prefs.edit()
+            .putInt("show_completed_mode", mode)
+            // 兼容旧版布尔开关
+            .putBoolean("show_completed_codes", mode == SHOW_COMPLETED_ALWAYS)
+            .apply()
     } catch (_: Exception) {
     }
 }
 
-fun getShowCompleted(context: Context): Boolean {
+// 兼容旧版布尔开关 show_completed_codes：未写过四态值时按旧值推导
+fun getShowCompletedMode(context: Context): Int {
     return try {
         val prefs = context.getSharedPreferences("parcel_prefs", Context.MODE_PRIVATE)
-        prefs.getBoolean("show_completed_codes", true)
+        if (prefs.contains("show_completed_mode")) prefs.getInt("show_completed_mode", SHOW_COMPLETED_ALWAYS)
+        else if (prefs.getBoolean("show_completed_codes", true)) SHOW_COMPLETED_ALWAYS
+        else SHOW_COMPLETED_HIDE
     } catch (_: Exception) {
-        true
+        SHOW_COMPLETED_ALWAYS
     }
 }
 
-fun saveShowCodeTime(context: Context, show: Boolean) {
+// 已取件记录的完成时刻：key（同 completedIds）→ 毫秒，用于「N 分钟后自动隐藏」
+private const val COMPLETED_AT_KEY = "completedAt"
+
+// 已取件列表的 key：与 addCompletedIds 中一致
+fun completedKey(sms: SmsModel): String = "${sms.id}_${sms.timestamp}"
+
+fun getCompletedAtMap(context: Context): Map<String, Long> =
+    getCustomList(context, COMPLETED_AT_KEY).mapNotNull { entry ->
+        val key = entry.substringBefore('=')
+        val time = entry.substringAfter('=', "").toLongOrNull()
+        if (key.isEmpty() || time == null) null else key to time
+    }.toMap()
+
+fun recordCompletedAt(context: Context, keys: List<String>) {
+    try {
+        val set = getCustomList(context, COMPLETED_AT_KEY)
+        val now = System.currentTimeMillis()
+        // 已有记录（之前标记过）不覆盖，保持首次完成时刻
+        keys.forEach { key -> if (set.none { it.startsWith("$key=") }) set.add("$key=$now") }
+        saveCustomList(context, COMPLETED_AT_KEY, set)
+    } catch (_: Exception) {
+    }
+}
+
+fun removeCompletedAt(context: Context, vararg keys: String) {
+    try {
+        val set = getCustomList(context, COMPLETED_AT_KEY)
+        keys.forEach { key -> set.removeAll { it.startsWith("$key=") } }
+        saveCustomList(context, COMPLETED_AT_KEY, set)
+    } catch (_: Exception) {
+    }
+}
+
+// 已取件的取件码按当前模式是否应隐藏；无完成时刻的旧记录视为已过期
+fun isCompletedHidden(mode: Int, completedAtMillis: Long?, nowMillis: Long): Boolean = when (mode) {
+    SHOW_COMPLETED_HIDE -> true
+    SHOW_COMPLETED_HIDE_10MIN, SHOW_COMPLETED_HIDE_1H -> {
+        val window = if (mode == SHOW_COMPLETED_HIDE_10MIN) 10 * 60_000L else 60 * 60_000L
+        completedAtMillis == null || nowMillis - completedAtMillis >= window
+    }
+    else -> false
+}
+
+// ===== 取件码旁的时间显示：0 绝对时间 / 1 滞留时长（3小时前）/ 2 不显示 =====
+const val CODE_TIME_ABSOLUTE = 0
+const val CODE_TIME_STAY = 1
+const val CODE_TIME_HIDDEN = 2
+
+fun saveCodeTimeMode(context: Context, mode: Int) {
     try {
         val prefs = context.getSharedPreferences("parcel_prefs", Context.MODE_PRIVATE)
-        prefs.edit().putBoolean("show_code_time", show).apply()
+        prefs.edit().putInt("code_time_mode", mode).apply()
     } catch (_: Exception) {
     }
 }
 
-fun getShowCodeTime(context: Context): Boolean {
+// 兼容旧版的布尔开关 show_code_time；未设置过时默认显示滞留时长
+fun getCodeTimeMode(context: Context): Int {
     return try {
         val prefs = context.getSharedPreferences("parcel_prefs", Context.MODE_PRIVATE)
-        prefs.getBoolean("show_code_time", true)
+        if (prefs.contains("code_time_mode")) prefs.getInt("code_time_mode", CODE_TIME_STAY)
+        else if (prefs.contains("show_code_time") && !prefs.getBoolean("show_code_time", true)) CODE_TIME_HIDDEN
+        else CODE_TIME_STAY
     } catch (_: Exception) {
-        true
+        CODE_TIME_STAY
     }
 }
 
@@ -206,6 +277,46 @@ fun getHorizontalLayout(context: Context): Boolean {
         prefs.getBoolean("horizontal_layout", false)
     } catch (_: Exception) {
         false
+    }
+}
+
+// ===== 新功能红点 =====
+// 设置页条目「上新」登记：条目 key → 所在分栏（0 显示 / 1 功能）与标记为新的 versionCode。
+// 发版时把要提示的功能加进来，用户点过一次即记录已读、红点消失；同一功能之后又有大更新，
+// 把 sinceVersion 改成新版本号即可再次提示。旧条目可定期删除，避免新装用户看到一堆红点。
+private data class NewFeature(val tab: Int, val sinceVersion: Int)
+
+private val NEW_FEATURES: Map<String, NewFeature> = mapOf(
+    // 显示
+    "show_completed" to NewFeature(tab = 0, sinceVersion = 73), // 已取件的取件码
+    "code_time" to NewFeature(tab = 0, sinceVersion = 73),       // 取件码时间显示
+    "widget_pin" to NewFeature(tab = 0, sinceVersion = 73),      // 添加桌面卡片
+    "menu_editor" to NewFeature(tab = 0, sinceVersion = 73),     // 首页菜单编辑
+    // 功能
+    "add_sms" to NewFeature(tab = 1, sinceVersion = 73),         // 添加取件码
+    "reminder" to NewFeature(tab = 1, sinceVersion = 73),        // 每日提醒
+)
+
+// 当前登记为新功能的条目 key；指定 tab 时只返回该分栏内的，供 Tab 标题汇总显示红点
+fun newFeatureKeys(tab: Int? = null): Set<String> =
+    NEW_FEATURES.filterValues { tab == null || it.tab == tab }.keys
+
+// 条目是否需要显示新功能红点：已登记且用户未在该版本点过
+fun hasNewFeatureDot(context: Context, key: String): Boolean {
+    val feature = NEW_FEATURES[key] ?: return false
+    val seen = runCatching {
+        context.getSharedPreferences("parcel_prefs", Context.MODE_PRIVATE)
+            .getInt("new_feature_seen_$key", 0)
+    }.getOrDefault(0)
+    return seen < feature.sinceVersion
+}
+
+// 用户点过条目后记录已读，红点消失
+fun markNewFeatureSeen(context: Context, key: String) {
+    val feature = NEW_FEATURES[key] ?: return
+    runCatching {
+        context.getSharedPreferences("parcel_prefs", Context.MODE_PRIVATE).edit()
+            .putInt("new_feature_seen_$key", feature.sinceVersion).apply()
     }
 }
 

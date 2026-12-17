@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.core.net.toUri
@@ -38,16 +39,22 @@ import com.xxxx.parcel.ui.AddRuleScreen
 import com.xxxx.parcel.ui.AddressGroupScreen
 import com.xxxx.parcel.ui.FailSmsScreen
 import com.xxxx.parcel.ui.HomeScreen
+import com.xxxx.parcel.ui.MenuEditorScreen
+import com.xxxx.parcel.ui.ReminderScreen
 import com.xxxx.parcel.ui.RulesScreen
+import com.xxxx.parcel.ui.SettingsScreen
 import com.xxxx.parcel.ui.SuccessSmsScreen
 import com.xxxx.parcel.ui.UseNotificationScreen
 import com.xxxx.parcel.ui.theme.ParcelTheme
 import com.xxxx.parcel.util.PermissionUtil
 import com.xxxx.parcel.util.PermissionUtil.showMiuiPermissionExplanationDialog
+import com.xxxx.parcel.util.ReminderUtil
 import com.xxxx.parcel.util.SmsParser
 import com.xxxx.parcel.util.SmsProcessor
 import com.xxxx.parcel.util.SmsUtil
 import com.xxxx.parcel.util.getAllSaveData
+import com.xxxx.parcel.util.getCustomList
+import com.xxxx.parcel.util.HomeMenuUtil
 import com.xxxx.parcel.util.getMainSwitch
 import com.xxxx.parcel.viewmodel.ParcelViewModel
 import com.xxxx.parcel.widget.ParcelWidget
@@ -80,6 +87,10 @@ import androidx.compose.ui.unit.sp
 class MainActivity : ComponentActivity() {
     private val hasPermissionState = mutableStateOf(false)
     internal val isSeniorModeState = mutableStateOf(false)
+    // 从桌面小部件「+」进入时直接打开添加取件码页
+    internal val openAddCustomState = mutableStateOf(false)
+    // 记录上次同步到 viewModel 的已取件 id，用于回到应用时同步桌面小部件的勾选
+    private var completedIdsSnapshot: Set<String> = emptySet()
     private val notifySmsBannerState = mutableStateOf(false)
     private lateinit var smsContentObserver: ContentObserver
     private lateinit var appDetailsLauncher: androidx.activity.result.ActivityResultLauncher<Intent>
@@ -124,6 +135,8 @@ class MainActivity : ComponentActivity() {
             }
 
         getAllSaveData(this, viewModel)
+        completedIdsSnapshot = getCustomList(this, "completedIds")
+        openAddCustomState.value = intent.getBooleanExtra(EXTRA_OPEN_ADD_CUSTOM, false)
         init()
 
         setContent {
@@ -135,12 +148,9 @@ class MainActivity : ComponentActivity() {
                 readAndParseSms = { readAndParseSms() },
                 updateAllWidget = { updateAllWidget() },
                 isSeniorMode = isSeniorModeState.value,
-                showNotifySmsBanner = notifySmsBannerState.value,
-                onGoNotifyPermission = { PermissionUtil.requestMiuiSmsPermission(this) },
-                onDismissNotifyBanner = {
-                    PermissionUtil.setNotifySmsPromptDismissed(this)
-                    notifySmsBannerState.value = false
-                }
+                openAddCustom = openAddCustomState.value,
+                miuiNotifySmsMissing = notifySmsBannerState.value,
+                onGoNotifyPermission = { PermissionUtil.requestMiuiSmsPermission(this) }
             )
         }
     }
@@ -208,6 +218,8 @@ class MainActivity : ComponentActivity() {
                 viewModel.getAllMessageWithCustom(smsList, customSmsList)
 
                 updateAllWidget()
+                // 新到件/规则变化后，若未取件提醒正在显示则同步更新数量与内容
+                ReminderUtil.refreshIfShown(context)
             } catch (e: SecurityException) {
                 Log.e("MainActivity", "Failed to read SMS: ${e.message}")
             }
@@ -256,6 +268,8 @@ class MainActivity : ComponentActivity() {
         rebindNotificationListenerIfNeeded()
 
         scheduleNotificationListenerHealthCheck()
+        // 按设置安排每日未取件提醒
+        ReminderUtil.schedule(this)
     }
 
     private fun registerCustomSmsAddedReceiver() {
@@ -339,8 +353,28 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        // 从系统设置页返回时：短信权限被开启/关闭后同步状态（权限检查卡片可跳转去开启）
+        val smsGranted = PermissionUtil.hasSmsPermissions(this)
+        if (smsGranted != hasPermissionState.value) {
+            hasPermissionState.value = smsGranted
+            if (smsGranted) {
+                readAndParseSms()
+                startSmsDeletionMonitoring()
+            }
+        }
         // 从设置页返回时重新探测，权限恢复后横幅自动消失
         checkNotifySmsBanner()
+        // 用户可能刚在系统设置里允许了「闹钟和提醒」，重新按精确闹钟安排提醒
+        ReminderUtil.schedule(this)
+        // 进入/回到应用即视为已看到提醒，收起未取件提醒通知/胶囊（不再需要「停止提醒」按钮）
+        ReminderUtil.cancelNotification(this)
+        // 桌面小部件勾选已取件后回到应用，同步已取件列表并刷新
+        val completedIds = getCustomList(this, "completedIds")
+        if (completedIds != completedIdsSnapshot) {
+            completedIdsSnapshot = completedIds
+            getAllSaveData(this, viewModel)
+            readAndParseSms()
+        }
     }
 
     override fun onDestroy() {
@@ -355,6 +389,11 @@ class MainActivity : ComponentActivity() {
                 unregisterReceiver(it)
             } catch (_: Exception) { }
         }
+    }
+
+    companion object {
+        // 桌面小部件「+」入口：启动后直接打开添加取件码页
+        const val EXTRA_OPEN_ADD_CUSTOM = "open_add_custom"
     }
 
 }
@@ -387,14 +426,16 @@ fun App(
         readAndParseSms: () -> Unit,
         updateAllWidget: () -> Unit,
         isSeniorMode: Boolean,
-        showNotifySmsBanner: Boolean = false,
+        openAddCustom: Boolean = false,
+        miuiNotifySmsMissing: Boolean = false,
         onGoNotifyPermission: () -> Unit = {},
-        onDismissNotifyBanner: () -> Unit = {},
     ) {
         ParcelTheme(isSeniorMode = isSeniorMode) {
+            // 启动时读取首页菜单配置（默认顺序或用户自定义）
+            LaunchedEffect(Unit) { HomeMenuUtil.load(context) }
         val navController = rememberNavController()
 
-        // 首次启动弹窗：询问是否开启老人模式
+        // 首次启动弹窗：询问是否开启长辈模式
         var showSeniorPrompt by remember {
             val prefs = context.getSharedPreferences("parcel_prefs", Context.MODE_PRIVATE)
             val shown = prefs.getBoolean("senior_prompt_shown", false)
@@ -411,10 +452,10 @@ fun App(
                     updateAllWidget()
                 },
                 title = {
-                    Text("开启老人模式？", fontSize = 32.sp)
+                    Text("开启长辈模式？", fontSize = 32.sp)
                 },
                 text = {
-                    Text("字更大，老人优先", fontSize = 26.sp)
+                    Text("字更大，长辈优先", fontSize = 26.sp)
                 },
                 confirmButton = {
                     TextButton(onClick = {
@@ -450,6 +491,10 @@ fun App(
                 startDestination = "home"
             ) {
                 composable("home") {
+                    // 从桌面小部件「+」进入时直接打开添加取件码页
+                    LaunchedEffect(openAddCustom) {
+                        if (openAddCustom) navController.navigate("add_custom_sms/ ")
+                    }
                     HomeScreen(
                         context,
                         viewModel,
@@ -458,13 +503,8 @@ fun App(
                         onCallBack = { guideToSettings() },
                         updateAllWidget,
                         isSeniorMode = isSeniorMode,
-                        onSeniorModeChanged = { new ->
-                            saveSeniorMode(context, new)
-                            updateAllWidget()
-                        },
-                        showNotifySmsBanner = showNotifySmsBanner,
-                        onGoNotifyPermission = onGoNotifyPermission,
-                        onDismissNotifyBanner = onDismissNotifyBanner
+                        miuiNotifySmsMissing = miuiNotifySmsMissing,
+                        onGoNotifyPermission = onGoNotifyPermission
                     )
                 }
                 composable(
@@ -512,6 +552,21 @@ fun App(
                         navController,
                         onCallback = { readAndParseSms() })
                 }
+                composable("settings") {
+                    SettingsScreen(
+                        context,
+                        viewModel,
+                        navController,
+                        isSeniorMode,
+                        onSeniorModeChanged = { new ->
+                            saveSeniorMode(context, new)
+                            updateAllWidget()
+                        },
+                        onCallback = { readAndParseSms() })
+                }
+                composable("menu_editor") {
+                    MenuEditorScreen(context, navController, isSeniorMode)
+                }
                 composable("fail_sms") {
                     FailSmsScreen(viewModel, navController, isSeniorMode, readAndParseSms)
                 }
@@ -523,6 +578,9 @@ fun App(
                 }
                 composable("use_notification") {
                     UseNotificationScreen(navController)
+                }
+                composable("reminder") {
+                    ReminderScreen(context, navController, isSeniorMode)
                 }
                 composable("logs") {
                     LogScreen(navController)

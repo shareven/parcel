@@ -268,7 +268,7 @@ fun AboutScreen(navController: NavController) {
                 FeatureItem("监听第三方 App 通知，自动保存取件码消息，帮微信朋友取快递更方便")
                 FeatureItem("开启通知监听权限，后台进程保活，实时更新桌面卡片")
                 FeatureItem("支持地址归类，把多个地址加入同一地址标签，方便查看")
-                FeatureItem("支持老人模式，大字体，方便老年人使用")
+                FeatureItem("支持长辈模式，大字体，方便长辈使用")
             }
 
             Spacer(modifier = Modifier.height(24.dp))

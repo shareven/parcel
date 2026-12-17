@@ -111,6 +111,14 @@ fun RulesScreen(
         ) {
             item {
                 Text(
+                    text = "规则不能在此页直接添加。如需新增规则，请回到首页，点击右上角的「成功」或「失败」数量进入解析短信列表，选择对应短信即可添加。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(bottom = 12.dp)
+                )
+            }
+            item {
+                Text(
                     text = "自定义地址规则",
                     style = MaterialTheme.typography.titleSmall
                 )

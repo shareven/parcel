@@ -30,6 +30,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
+import com.xxxx.parcel.util.HomeMenuId
+import com.xxxx.parcel.util.PermissionCheckUtil
 import com.xxxx.parcel.util.openPddIdentityEntry
 import com.xxxx.parcel.util.openTaobaoIdentityEntry
 
@@ -39,25 +41,14 @@ fun HomeTopBar(
     context: Context,
     navController: NavController,
     isSeniorMode: Boolean,
-    isTimeSort: Boolean,
-    preferLockerAddress: Boolean,
-    isHorizontalLayout: Boolean,
-    showCompleted: Boolean,
-    showCodeTime: Boolean,
-    showCompartment: Boolean,
     currentFilterLabel: String,
+    pendingCount: Int,
     successCount: Int,
     failedCount: Int,
     onFilterClick: () -> Unit,
     onSuccessCountClick: () -> Unit,
     onFailedCountClick: () -> Unit,
-    onToggleTimeSort: () -> Unit,
-    onTogglePreferLockerAddress: () -> Unit,
-    onToggleHorizontalLayout: () -> Unit,
-    onToggleShowCompleted: () -> Unit,
-    onToggleShowCodeTime: () -> Unit,
-    onToggleShowCompartment: () -> Unit,
-    onSeniorModeChanged: (Boolean) -> Unit,
+    menuItems: List<HomeMenuId>,
 ) {
     TopAppBar(
         title = { },
@@ -65,9 +56,10 @@ fun HomeTopBar(
             TextButton(
                 onClick = onFilterClick,
 
-                ) {
+            ) {
+                // 时间筛选与总待取件数放一起；长辈模式空间有限，不显示数量
                 Text(
-                    text = currentFilterLabel,
+                    text = if (!isSeniorMode && pendingCount > 0) "$currentFilterLabel · ${pendingCount}件待取" else currentFilterLabel,
                     style = if (isSeniorMode) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.bodyLarge
                 )
             }
@@ -109,7 +101,7 @@ fun HomeTopBar(
             }
 
             Spacer(Modifier.width(8.dp))
-            // 顶栏菜单：规则列表 / 监听第三方app通知 / 关于与分享
+            // 顶栏菜单：条目与顺序由用户在「设置 → 首页菜单编辑」中配置，默认含设置 / 添加取件码 / 通知监听 / 身份码 / 关于
             var showMenu by remember { mutableStateOf(false) }
             Box {
                 IconButton(onClick = { showMenu = true }) {
@@ -123,187 +115,33 @@ fun HomeTopBar(
                     modifier = if (isSeniorMode) Modifier.fillMaxWidth() else Modifier,
                     expanded = showMenu,
                     onDismissRequest = { showMenu = false }) {
-
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                if (isTimeSort) "切换为默认排序" else "切换为时间排序",
-                                style = if (isSeniorMode) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.bodyLarge
-                            )
-                        },
-                        onClick = {
-                            showMenu = false
-                            onToggleTimeSort()
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                if (preferLockerAddress) "不优先显示几号柜" else "优先显示几号柜",
-                                style = if (isSeniorMode) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.bodyLarge
-                            )
-                        },
-                        onClick = {
-                            showMenu = false
-                            onTogglePreferLockerAddress()
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                if (isHorizontalLayout) "切换为纵向地址" else "切换为横向地址",
-                                style = if (isSeniorMode) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.bodyLarge
-                            )
-                        },
-                        onClick = {
-                            showMenu = false
-                            onToggleHorizontalLayout()
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                if (showCompleted) "隐藏已取件的码" else "显示已取件的码",
-                                style = if (isSeniorMode) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.bodyLarge
-                            )
-                        },
-                        onClick = {
-                            showMenu = false
-                            onToggleShowCompleted()
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                if (showCompartment) "隐藏格口" else "显示格口",
-                                style = if (isSeniorMode) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.bodyLarge
-                            )
-                        },
-                        onClick = {
-                            showMenu = false
-                            onToggleShowCompartment()
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                if (showCodeTime) "隐藏时间" else "显示时间",
-                                style = if (isSeniorMode) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.bodyLarge
-                            )
-                        },
-                        onClick = {
-                            showMenu = false
-                            onToggleShowCodeTime()
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                "添加自定义取件短信",
-                                style = if (isSeniorMode) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.bodyLarge
-                            )
-                        },
-                        onClick = {
-                            showMenu = false
-                            navController.navigate("add_custom_sms/ ")
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                "地址归类",
-                                style = if (isSeniorMode) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.bodyLarge
-                            )
-                        },
-                        onClick = {
-                            showMenu = false
-                            navController.navigate("address_group")
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                "规则列表",
-                                style = if (isSeniorMode) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.bodyLarge
-                            )
-                        },
-                        onClick = {
-                            showMenu = false
-                            navController.navigate("rules")
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                "查看日志",
-                                style = if (isSeniorMode) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.bodyLarge
-                            )
-                        },
-                        onClick = {
-                            showMenu = false
-                            navController.navigate("logs")
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                "监听第三方app通知",
-                                style = if (isSeniorMode) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.bodyLarge
-                            )
-                        },
-                        onClick = {
-                            showMenu = false
-                            navController.navigate("use_notification")
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                "淘宝身份码",
-                                style = if (isSeniorMode) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.bodyLarge
-                            )
-                        },
-                        onClick = {
-                            showMenu = false
-                            openTaobaoIdentityEntry(context)
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                "拼多多身份码",
-                                style = if (isSeniorMode) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.bodyLarge
-                            )
-                        },
-                        onClick = {
-                            showMenu = false
-                            openPddIdentityEntry(context)
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                if (isSeniorMode) "关闭老人模式" else "开启老人模式",
-                                style = if (isSeniorMode) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.bodyLarge
-                            )
-                        },
-                        onClick = {
-                            showMenu = false
-                            onSeniorModeChanged(!isSeniorMode)
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                "关于与分享",
-                                style = if (isSeniorMode) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.bodyLarge
-                            )
-                        },
-                        onClick = {
-                            showMenu = false
-                            navController.navigate("about")
-                        }
-                    )
+                    menuItems.forEach { item ->
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    item.label,
+                                    style = if (isSeniorMode) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.bodyLarge
+                                )
+                            },
+                            onClick = {
+                                showMenu = false
+                                when (item) {
+                                    HomeMenuId.ADD_SMS -> navController.navigate("add_custom_sms/ ")
+                                    HomeMenuId.TAOBAO -> openTaobaoIdentityEntry(context)
+                                    HomeMenuId.PDD -> openPddIdentityEntry(context)
+                                    HomeMenuId.NOTIFICATION -> navController.navigate("use_notification")
+                                    HomeMenuId.REMINDER -> navController.navigate("reminder")
+                                    HomeMenuId.SETTINGS -> navController.navigate("settings")
+                                    HomeMenuId.ABOUT -> navController.navigate("about")
+                                    HomeMenuId.ADDRESS_GROUP -> navController.navigate("address_group")
+                                    HomeMenuId.RULES -> navController.navigate("rules")
+                                    HomeMenuId.LOGS -> navController.navigate("logs")
+                                    HomeMenuId.PERMISSION_CARD -> PermissionCheckUtil.reset(context)
+                                    HomeMenuId.MENU_EDITOR -> navController.navigate("menu_editor")
+                                }
+                            }
+                        )
+                    }
                 }
             }
 

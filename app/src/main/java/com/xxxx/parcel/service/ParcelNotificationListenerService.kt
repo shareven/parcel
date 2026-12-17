@@ -12,6 +12,7 @@ import android.util.Log
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.NotificationCompat
 import android.app.NotificationChannel
+import android.graphics.drawable.Icon
 import android.app.NotificationManager
 import android.os.Build
 import com.xxxx.parcel.model.SmsModel
@@ -84,7 +85,8 @@ class ParcelNotificationListenerService : NotificationListenerService() {
             }
             val notif = NotificationCompat.Builder(this, channelId)
                 .setOngoing(true)
-                .setSmallIcon(com.xxxx.parcel.R.drawable.ic_notification)
+                .setSmallIcon(com.xxxx.parcel.R.drawable.ic_notification_logo)
+                .setLargeIcon(Icon.createWithResource(this, com.xxxx.parcel.R.drawable.ic_notification_logo))
                 .setContentTitle("取件通知监听")
                 .setContentText("监听已开启")
                 .setPriority(NotificationCompat.PRIORITY_MIN)

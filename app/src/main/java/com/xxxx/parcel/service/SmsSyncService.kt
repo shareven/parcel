@@ -2,12 +2,14 @@ package com.xxxx.parcel.service
 
 import android.app.Notification
 import android.app.NotificationChannel
+import android.graphics.drawable.Icon
 import android.app.NotificationManager
 import android.app.Service
 import android.content.Intent
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
+import com.xxxx.parcel.util.ReminderUtil
 import com.xxxx.parcel.util.addLog
 
 class SmsSyncService : Service() {
@@ -23,7 +25,8 @@ class SmsSyncService : Service() {
                 mgr?.createNotificationChannel(ch)
             }
             val notif = NotificationCompat.Builder(this, id)
-                .setSmallIcon(com.xxxx.parcel.R.drawable.ic_notification)
+                .setSmallIcon(com.xxxx.parcel.R.drawable.ic_notification_logo)
+                .setLargeIcon(Icon.createWithResource(this, com.xxxx.parcel.R.drawable.ic_notification_logo))
                 .setContentTitle("数据更新")
                 .setContentText("正在处理短信")
                 .setOngoing(true)
@@ -48,6 +51,8 @@ class SmsSyncService : Service() {
                     com.xxxx.parcel.widget.ParcelWidgetMiui.updateAppWidget(this, mgr, null, null)
                     com.xxxx.parcel.widget.ParcelWidgetLargeMiui.updateAppWidget(this, mgr, null, null)
                 } catch (_: Exception) {}
+                // 后台收到新短信后，若未取件提醒正在显示则同步更新数量与内容
+                ReminderUtil.refreshAsync(this)
                 addLog(this, "短信前台服务刷新完成并广播更新")
             } catch (e: Exception) { addLog(this, "短信服务出错: ${e.message}") }
             try { stopForeground(Service.STOP_FOREGROUND_REMOVE) } catch (_: Exception) {}

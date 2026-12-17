@@ -5,6 +5,10 @@ import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
 import android.content.Context
 import android.content.Intent
+import android.os.Build
+import android.util.Log
+import android.util.TypedValue
+import android.view.View
 import android.widget.RemoteViews
 import com.xxxx.parcel.util.SmsProcessor
 import com.xxxx.parcel.util.getCustomList
@@ -16,17 +20,31 @@ import com.xxxx.parcel.MainActivity
 import com.xxxx.parcel.R
 import com.xxxx.parcel.util.getAllSaveData
 import com.xxxx.parcel.util.loadCustomRulesToParser
+import com.xxxx.parcel.util.ReminderUtil
 import com.xxxx.parcel.util.addLog
+import com.xxxx.parcel.util.recordCompletedAt
+import com.xxxx.parcel.util.saveCustomList
 import com.xxxx.parcel.model.ParcelData
+import com.xxxx.parcel.model.SmsData
 import com.xxxx.parcel.viewmodel.ParcelViewModel
-import android.util.Log
-import android.util.TypedValue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.GlobalScope
 import kotlinx.coroutines.launch
 
+/** 小部件一行：一个取件码（同一条短信含多个码时拆成多行），地址为所属取件点 */
+private class WidgetRow(val address: String, val code: String, val sms: SmsData)
+
 class ParcelWidget : AppWidgetProvider() {
     override fun onReceive(context: Context, intent: Intent) {
+
+        if (intent.action == ACTION_MARK_DONE) {
+            val smsId = intent.getStringExtra(EXTRA_SMS_ID)
+            val timestamp = intent.getLongExtra(EXTRA_TIMESTAMP, -1L)
+            if (!smsId.isNullOrEmpty() && timestamp >= 0L) {
+                markDoneFromWidget(context, smsId, timestamp)
+            }
+            return
+        }
 
         if ("miui.appwidget.action.APPWIDGET_UPDATE".equals(intent.getAction()) ||
             "com.xxxx.parcel.CUSTOM_SMS_ADDED".equals(intent.getAction())) {
@@ -86,6 +104,39 @@ class ParcelWidget : AppWidgetProvider() {
     }
 
     companion object {
+        // 行尾勾选圈点击：标记该短信的取件码为已取件
+        private const val ACTION_MARK_DONE = "com.xxxx.parcel.WIDGET_MARK_DONE"
+        private const val EXTRA_SMS_ID = "smsId"
+        private const val EXTRA_TIMESTAMP = "timestamp"
+
+        // 布局中预置的最大行数，超出部分按小部件实际高度隐藏
+        private const val MAX_ROWS = 10
+
+        /**
+         * 桌面小部件勾选「已取件」：写入 completedIds（与应用内标记一致），
+         * 刷新全部小部件；全部取完则收起未取件提醒（含状态栏实时动态胶囊）
+         */
+        internal fun markDoneFromWidget(context: Context, smsId: String, timestamp: Long) {
+            val completedIds = getCustomList(context, "completedIds")
+            val key = "${smsId}_$timestamp"
+            completedIds.add(key)
+            saveCustomList(context, "completedIds", completedIds)
+            // 记录完成时刻，供「N 分钟后自动隐藏」判断
+            recordCompletedAt(context, listOf(key))
+
+            val viewModel = ParcelViewModel(context = context.applicationContext)
+            getAllSaveData(context, viewModel)
+            val manager = AppWidgetManager.getInstance(context)
+            ParcelWidget.updateAppWidget(context, manager, null, viewModel)
+            ParcelWidgetLarge.updateAppWidget(context, manager, null, viewModel)
+            ParcelWidgetXL.updateAppWidget(context, manager, null, viewModel)
+            ParcelWidgetMiui.updateAppWidget(context, manager, null, viewModel)
+            ParcelWidgetLargeMiui.updateAppWidget(context, manager, null, viewModel)
+
+            // 小部件勾选后同步未取件提醒：全部取完则收起，否则更新数量
+            ReminderUtil.refreshAsync(context)
+        }
+
         internal fun updateAppWidget(
             context: Context,
             appWidgetManager: AppWidgetManager,
@@ -156,89 +207,118 @@ class ParcelWidget : AppWidgetProvider() {
             val isSeniorMode = context.getSharedPreferences("parcel_prefs", Context.MODE_PRIVATE)
                 .getBoolean("senior_mode", false)
             val textScale = if (isSeniorMode) 2.0f else 1.0f
-
-            var total = 0
-            var address1 = ""
-            var codeList1 = ""
-            var address2 = ""
-            var codeList2 = ""
-            var address3 = ""
-            var codeList3 = ""
-            var address4 = ""
-            var codeList4 = ""
-            var address5 = ""
-            var codeList5 = ""
-            var address6 = ""
-            var codeList6 = ""
-
-            total = parcels.sumOf { it.num }
             val preferLocker = getPreferLockerAddress(context)
-            fun fill(idx: Int, setAddr: (String)->Unit, setCodes: (String)->Unit) {
-                val item = parcels.getOrNull(idx)
-                if (item != null && item.num > 0) {
-                    val codes = item.smsDataList.filter { !it.isCompleted }
-                        .map { 
-                            val displayCode = formatPickupCode(it.code)
-                            if (!preferLocker && it.lockerNumber.isNotEmpty()) "$displayCode • ${it.lockerNumber}号柜"
-                            else displayCode 
-                        }
-                        .joinToString("\n")
-                    setAddr(item.address + "（${item.num}）")
-                    setCodes(codes)
-                } else {
-                    setAddr("")
-                    setCodes("")
+
+            // 展开为「每行一个取件码」的纵向列表，已取件的不显示
+            val rows = ArrayList<WidgetRow>()
+            for (parcel in parcels) {
+                if (parcel.num <= 0) continue
+                for (sms in parcel.smsDataList) {
+                    if (sms.isCompleted) continue
+                    for (single in sms.code.split(",")) {
+                        val code = single.trim()
+                        if (code.isNotEmpty()) rows.add(WidgetRow(parcel.address, code, sms))
+                    }
                 }
             }
-            fill(0, { address1 = it }, { codeList1 = it })
-            fill(1, { address2 = it }, { codeList2 = it })
-            fill(2, { address3 = it }, { codeList3 = it })
-            fill(3, { address4 = it }, { codeList4 = it })
-            fill(4, { address5 = it }, { codeList5 = it })
-            fill(5, { address6 = it }, { codeList6 = it })
+            val total = rows.size
+            // 各取件点的待取数量（用于地址后的括号）
+            val countByAddress = rows.groupingBy { it.address }.eachCount()
+            // 只有一个取件点时顶部中间显示地点名；多个取件点时留空、改为分组标题显示「地点（N）」
+            val showAddress = countByAddress.size > 1
+            val title = if (showAddress) "" else (rows.firstOrNull()?.address ?: "")
+
+            // 2×2（含 MIUI 2×2）用精简布局；4×2 / XL / MIUI 大号用带勾选圈的布局
+            val provider = appWidgetManager.getAppWidgetInfo(appWidgetId)?.provider?.className
+            val isSmall = provider != ParcelWidgetLarge::class.java.name &&
+                provider != ParcelWidgetXL::class.java.name &&
+                provider != ParcelWidgetLargeMiui::class.java.name
+            val layoutRes = if (isSmall) R.layout.widget_layout else R.layout.widget_layout_large
+            // 2×2 在长辈模式下空间有限，不显示勾选圈；其余情况都显示
+            val showCheck = !isSmall || !isSeniorMode
+
+            // 按小部件当前高度决定最多显示几行，避免底部被裁切
+            val maxRows = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val heightDp = appWidgetManager.getAppWidgetOptions(appWidgetId)
+                    .getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 0)
+                if (heightDp > 0) {
+                    ((heightDp - 30f) / (24f * textScale)).toInt().coerceIn(3, MAX_ROWS)
+                } else MAX_ROWS
+            } else MAX_ROWS
+
+            fun id(name: String) = context.resources.getIdentifier(name, "id", context.packageName)
+            val pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
 
             // 构建 RemoteViews 对象
-            val views = RemoteViews(context.packageName, R.layout.widget_layout).apply {
-                setTextViewText(R.id.parcel_num, total.toString())
-                setTextViewText(R.id.widget_address1, address1)
-                setTextViewText(R.id.widget_codes1, codeList1)
+            val views = RemoteViews(context.packageName, layoutRes).apply {
+                // 顶部：左「＋」添加入口，中间地点名，右「N 待取件」（两端分开，避免误触）
+                setTextViewText(R.id.widget_title, title)
+                setViewVisibility(R.id.widget_count, if (total == 0) View.GONE else View.VISIBLE)
+                setTextViewText(R.id.widget_count, total.toString())
+                setTextViewText(R.id.widget_count_label, if (total == 0) "暂无待取件" else "待取件")
+                setTextViewTextSize(R.id.widget_title, TypedValue.COMPLEX_UNIT_SP, 13f * textScale)
+                setTextViewTextSize(R.id.widget_count, TypedValue.COMPLEX_UNIT_SP, 16f * textScale)
+                setTextViewTextSize(R.id.widget_count_label, TypedValue.COMPLEX_UNIT_SP, 13f * textScale)
+                setTextViewTextSize(R.id.widget_add, TypedValue.COMPLEX_UNIT_SP, 20f * textScale)
 
-                setTextViewText(R.id.widget_address2, address2)
-                setTextViewText(R.id.widget_codes2, codeList2)
-                setTextViewText(R.id.widget_address3, address3)
-                setTextViewText(R.id.widget_codes3, codeList3)
-
-                setTextViewText(R.id.widget_address4, address4)
-                setTextViewText(R.id.widget_codes4, codeList4)
-                setTextViewText(R.id.widget_address5, address5)
-                setTextViewText(R.id.widget_codes5, codeList5)
-                setTextViewText(R.id.widget_address6, address6)
-                setTextViewText(R.id.widget_codes6, codeList6)
-
-                // 设置文字大小（老人模式放大2倍，普通模式恢复原始大小）
-                setTextViewTextSize(R.id.parcel_num, TypedValue.COMPLEX_UNIT_SP, 24f * textScale)
-                setTextViewTextSize(R.id.parcel, TypedValue.COMPLEX_UNIT_SP, 12f * textScale)
-                for (i in 1..6) {
-                    val addrId = context.resources.getIdentifier("widget_address$i", "id", context.packageName)
-                    val codeId = context.resources.getIdentifier("widget_codes$i", "id", context.packageName)
-                    val addrSize = if (i == 3) 14f else 12f
-                    setTextViewTextSize(addrId, TypedValue.COMPLEX_UNIT_SP, addrSize * textScale)
-                    setTextViewTextSize(codeId, TypedValue.COMPLEX_UNIT_SP, 16f * textScale)
-                }
-
-                // 设置点击意图
-                val intent = Intent(context, MainActivity::class.java).apply {
+                // 点击主体：打开应用
+                val openAppIntent = Intent(context, MainActivity::class.java).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
                 }
                 setOnClickPendingIntent(
                     R.id.widget_container,
-                    PendingIntent.getActivity(
-                        context,
-                        0,
-                        intent,
-                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-                    )
+                    PendingIntent.getActivity(context, 0, openAppIntent, pendingFlags)
                 )
+                // 点击「+」：直接进入添加取件码页
+                val addIntent = Intent(context, MainActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                    putExtra(MainActivity.EXTRA_OPEN_ADD_CUSTOM, true)
+                }
+                setOnClickPendingIntent(
+                    R.id.widget_add,
+                    PendingIntent.getActivity(context, 1, addIntent, pendingFlags)
+                )
+
+                for (i in 1..MAX_ROWS) {
+                    val rowId = id("widget_row$i")
+                    if (rowId == 0) break
+                    val row = rows.getOrNull(i - 1)
+                    if (row == null || i > maxRows) {
+                        setViewVisibility(rowId, View.GONE)
+                        continue
+                    }
+                    setViewVisibility(rowId, View.VISIBLE)
+
+                    val codeText = formatPickupCode(row.code) +
+                        if (!preferLocker && row.sms.lockerNumber.isNotEmpty()) " • ${row.sms.lockerNumber}号柜" else ""
+                    val codeId = id("widget_code$i")
+                    setTextViewText(codeId, codeText)
+                    setTextViewTextSize(codeId, TypedValue.COMPLEX_UNIT_SP, 16f * textScale)
+
+                    // 多个取件点时，地址只在该组第一行上方显示一次，格式「地点（N）」
+                    val addrId = id("widget_addr$i")
+                    if (addrId != 0) {
+                        val firstOfGroup = i == 1 || rows[i - 2].address != row.address
+                        setTextViewText(addrId, "${row.address}（${countByAddress[row.address]}）")
+                        setViewVisibility(addrId, if (showAddress && firstOfGroup) View.VISIBLE else View.GONE)
+                        setTextViewTextSize(addrId, TypedValue.COMPLEX_UNIT_SP, 11f * textScale)
+                    }
+
+                    // 同一条短信含多个取件码时只在第一行显示勾选，与应用内「按短信标记」一致
+                    val firstOfSms = i == 1 || rows[i - 2].sms !== row.sms
+                    val checkId = id("widget_check$i")
+                    if (checkId != 0) {
+                        setViewVisibility(checkId, if (showCheck && firstOfSms) View.VISIBLE else View.GONE)
+                        val doneIntent = Intent(context, ParcelWidget::class.java)
+                            .setAction(ACTION_MARK_DONE)
+                            .putExtra(EXTRA_SMS_ID, row.sms.sms.id)
+                            .putExtra(EXTRA_TIMESTAMP, row.sms.sms.timestamp)
+                        setOnClickPendingIntent(
+                            checkId,
+                            PendingIntent.getBroadcast(context, appWidgetId * 100 + i, doneIntent, pendingFlags)
+                        )
+                    }
+                }
             }
 
             // 更新 App Widget

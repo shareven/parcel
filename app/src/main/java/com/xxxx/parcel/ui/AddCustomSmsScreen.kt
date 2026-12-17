@@ -9,19 +9,23 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -54,15 +58,18 @@ fun AddCustomSmsScreen(
     address: String,
     onCallback: () -> Unit
 ) {
+    // 输入的短信内容：改动时实时解析填充下方取件信息
+    var sms by remember { mutableStateOf("") }
+    // 识别结果：取件码与取件地址，可直接手动修正
     var pickupCode by remember { mutableStateOf("") }
     var addressSet by remember { mutableStateOf(address) }
+    var isPickupCodeValid by remember { mutableStateOf(true) }
+    var validationMessage by remember { mutableStateOf("") }
     // 多条"柜号+取件码"清单（取件码 to 柜号地址），非空时逐条生成短信
     var lockerEntries by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
-    var generatedSmsList by remember { mutableStateOf<List<String>>(emptyList()) }
-    var isPickupCodeValid by remember { mutableStateOf(true) }
-    var isSms by remember { mutableStateOf(false) }
-    var sms by remember { mutableStateOf("") }
-    var validationMessage by remember { mutableStateOf("") }
+    // 输入模式：true=按短信处理（保存原文，解析不了也可保存进失败列表），false=按特殊格式处理（生成自定义短信）
+    // 打开页面时按剪贴板内容自动判定，可通过底部按钮手动切换
+    var isSmsMode by remember { mutableStateOf(false) }
 
     // 取件码校验正则表达式（字符集与 SmsParser.codePattern 保持一致）
     val pickupCodePattern = Pattern.compile("[A-Za-z0-9\\s\\-*—]{2,}(?:[，,、][A-Za-z0-9\\s\\-*—]{2,})*")
@@ -85,67 +92,89 @@ fun AddCustomSmsScreen(
         }
     }
 
-    // 校验是否为短信
-    fun validateIsSms(code: String): Boolean {
-        return if (code.isEmpty()) {
-            false
-        } else if (code.length < 2) {
-            false
-        } else if (pickupCodePattern.matcher(code).matches()) {
-            false
-        } else {
-            true
+    // 实时解析输入内容，填充取件码与取件地址（自定义规则同样生效）
+    fun parseInput(text: String) {
+        val trimmed = text.trim()
+        // 优先识别多条"柜号+取件码"清单（如 "6号柜756412，6号柜534065\n6号柜414694，1号柜144450"）
+        val entries = parseLockerEntries(trimmed)
+        lockerEntries = entries
+        if (entries.isNotEmpty()) {
+            isSmsMode = false
+            return
         }
+
+        val parsed = viewModel.parseSms(trimmed)
+        // 能完整解析的短信：保存短信原文（和原来一致），识别结果仅用于确认与修正
+        if (parsed.success) {
+            isSmsMode = true
+            pickupCode = parsed.code
+            isPickupCodeValid = parsed.code.isEmpty() || validatePickupCode(parsed.code)
+            addressSet = parsed.address
+            return
+        }
+        // 特殊格式（"取件码+地址"）：按识别结果生成自定义短信格式保存
+        val structured = parseStructuredContent(trimmed)
+        if (structured != null) {
+            isSmsMode = false
+            pickupCode = structured.first
+            isPickupCodeValid = structured.first.isEmpty() || validatePickupCode(structured.first)
+            addressSet = structured.second
+            return
+        }
+        // 纯取件码内容（如"AB-12"）：填入取件码，补全地址后生成
+        if (pickupCodePattern.matcher(trimmed).matches()) {
+            isSmsMode = false
+            pickupCode = trimmed
+            isPickupCodeValid = validatePickupCode(trimmed)
+            return
+        }
+        // 解析不了的短信：允许原样保存（进入失败列表，后续可从失败列表加规则）
+        isSmsMode = trimmed.length >= 2
+        // 仍展示部分识别结果，便于确认或手动修正
+        pickupCode = parsed.code
+        isPickupCodeValid = parsed.code.isEmpty() || validatePickupCode(parsed.code)
+        if (parsed.address.isNotEmpty()) addressSet = parsed.address
     }
 
-
-    // 自动粘贴剪贴板内容到取件码输入框
+    // 自动粘贴剪贴板内容并实时解析
     LaunchedEffect(Unit) {
         val clipboardManager =
             context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         val clipData = clipboardManager.primaryClip
         if (clipData != null && clipData.itemCount > 0) {
             val clipText = clipData.getItemAt(0).text?.toString() ?: ""
-
-            // 优先识别多条"柜号+取件码"清单（如 "6号柜756412，6号柜534065\n6号柜414694，1号柜144450"）
-            val lockerList = parseLockerEntries(clipText)
-            val structured = if (lockerList.isEmpty()) parseStructuredContent(clipText) else null
-            if (lockerList.isNotEmpty()) {
-                isSms = false
-                lockerEntries = lockerList
-            } else if (structured != null) {
-                isSms = false
-                pickupCode = structured.first
-                addressSet = structured.second
-                isPickupCodeValid = validatePickupCode(structured.first)
-            } else {
-                isSms = validateIsSms(clipText)
-                if (isSms) {
-                    sms = clipText
-                } else {
-                    pickupCode = clipText
-                }
+            if (clipText.isNotBlank()) {
+                sms = clipText
+                parseInput(clipText)
             }
         }
     }
 
-    // 根据取件码或短信自动生成自定义短信内容（多条柜号取件码时逐条生成）
-    LaunchedEffect(pickupCode, addressSet, sms, isSms, lockerEntries) {
-        generatedSmsList = when {
-            isSms -> if (sms.isNotEmpty()) listOf("【自定义取件短信】${sms}") else emptyList()
-            lockerEntries.isNotEmpty() -> lockerEntries.map { (code, locker) ->
-                "【自定义取件短信】取件码${code}，包裹已到${locker}"
-            }
-            addressSet.isNotEmpty() && pickupCode.isNotEmpty() ->
-                listOf("【自定义取件短信】取件码${pickupCode}，包裹已到${addressSet}")
-            else -> emptyList()
+    // 取件信息：从当前地址实时识别柜号与格口，随地址修改即时更新
+    val infoResult = viewModel.parseSms(addressSet)
+    val pickupInfo = buildString {
+        if (infoResult.lockerNumber.isNotEmpty()) append("${infoResult.lockerNumber}号柜")
+        if (infoResult.compartmentNumber.isNotEmpty()) {
+            if (isNotEmpty()) append(" · ")
+            append("${infoResult.compartmentNumber}号格")
         }
+    }.ifEmpty { "未识别到柜号" }
+
+    // 将保存的短信内容：短信模式原样保存（含解析不了的短信）；特殊格式按识别结果生成，与首页解析格式一致
+    val generatedSmsList = when {
+        isSmsMode -> if (sms.isNotEmpty()) listOf("【自定义取件短信】$sms") else emptyList()
+        lockerEntries.isNotEmpty() -> lockerEntries.map { (code, locker) ->
+            "【自定义取件短信】取件码${code}，包裹已到${locker}"
+        }
+        pickupCode.isNotEmpty() && addressSet.isNotEmpty() ->
+            listOf("【自定义取件短信】取件码${pickupCode}，包裹已到${addressSet}")
+        else -> emptyList()
     }
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("新增自定义取件短信") },
+                title = { Text("新增取件短信") },
                 navigationIcon = {
                     IconButton(
                         onClick = { navController.navigateUp() },
@@ -154,185 +183,31 @@ fun AddCustomSmsScreen(
                     }
                 }
             )
-        }
-    ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-            verticalArrangement = Arrangement.Top,
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Text(
-                text = "自动识别复制内容是取件码,还是短信",
-                style = MaterialTheme.typography.bodyMedium
-            )
-            if (!isSms) {
-                Text(
-                    text = "可识别的复制格式：\n" +
-                        "· 纯取件码：AB-12\n" +
-                        "· 取件码/取货码/提货码 A-683 东山快递（单行或换行，可带冒号）\n" +
-                        "· 1号柜，取件码：324324\n" +
-                        "· 3424-234 到2号快递柜 / 2号快递柜 3424-234（地址含柜/驿站/路等）\n" +
-                        "· 6号柜756412，1号柜144450（多条自动拆分为多条短信，换行与否均可）",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 4.dp)
-                )
-            }
-            Card(
-                modifier = Modifier
-                    .padding(8.dp)
-            ) {
-                Column(
-                    modifier = Modifier
-                        .padding(16.dp),
-                ) {
-
-                    if (isSms) {
-
-                        Column(
-                            modifier = Modifier
-                                .padding(16.dp),
-                        ) {
-
-
-                            // 取件码输入框
-                            Column {
-                                Text(
-                                    text = "短信（可自动粘贴短信）",
-                                    style = MaterialTheme.typography.bodyMedium
-                                )
-                                OutlinedTextField(
-                                    value = sms,
-                                    onValueChange = {
-                                        sms = it
-                                    },
-                                    modifier = Modifier.fillMaxWidth(),
-                                    placeholder = { Text("请输入短信") },
-
-                                    )
-                            }
-
-                            Spacer(modifier = Modifier.height(16.dp))
-
-
-                        }
-                    } else if (lockerEntries.isNotEmpty()) {
-                        // 多条"柜号+取件码"清单：逐条列出，保存时生成多条自定义短信
-                        Column(
-                            modifier = Modifier
-                                .padding(16.dp),
-                        ) {
-                            Text(
-                                text = "已识别 ${lockerEntries.size} 条柜号取件码（将生成 ${lockerEntries.size} 条短信）：",
-                                style = MaterialTheme.typography.bodyMedium
-                            )
-                            lockerEntries.forEachIndexed { index, (code, locker) ->
-                                Text(
-                                    text = "${index + 1}. $locker  取件码 $code",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    modifier = Modifier.padding(top = 4.dp)
-                                )
-                            }
-                        }
-                    } else {
-
-                        Column(
-                            modifier = Modifier
-                                .padding(16.dp),
-                        ) {
-                            // 显示地址信息
-                            Column {
-                                Text(
-                                    text = "取件地址：",
-                                    style = MaterialTheme.typography.bodyMedium
-                                )
-                                OutlinedTextField(
-                                    value = addressSet,
-                                    onValueChange = { addressSet = it },
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                            }
-
-                            Spacer(modifier = Modifier.height(16.dp))
-
-                            // 取件码输入框
-                            Column {
-                                Text(
-                                    text = "取件码（可自动粘贴取件码）",
-                                    style = MaterialTheme.typography.bodyMedium
-                                )
-                                OutlinedTextField(
-                                    value = pickupCode,
-                                    onValueChange = {
-                                        pickupCode = it
-                                        isPickupCodeValid = validatePickupCode(it)
-                                    },
-                                    modifier = Modifier.fillMaxWidth(),
-                                    placeholder = { Text("请输入取件码") },
-                                    isError = !isPickupCodeValid,
-                                    supportingText = {
-                                        if (!isPickupCodeValid && validationMessage.isNotEmpty()) {
-                                            Text(
-                                                text = validationMessage,
-                                                color = MaterialTheme.colorScheme.error
-                                            )
-                                        }
-                                    }
-                                )
-                            }
-
-                            Spacer(modifier = Modifier.height(16.dp))
-
-
-                        }
-                    }
-                    // 显示自动生成的短信内容
-                    if (generatedSmsList.isNotEmpty()) {
-                        Column {
-                            Text(
-                                text = if (generatedSmsList.size > 1) "生成的短信内容（共${generatedSmsList.size}条）："
-                                else "生成的短信内容：",
-                                style = MaterialTheme.typography.bodyMedium
-                            )
-                            SelectionContainer {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 8.dp)
-                                ) {
-                                    generatedSmsList.forEach { content ->
-                                        Text(
-                                            text = content,
-                                            color = Color(0xFF25AF22),
-                                            style = MaterialTheme.typography.bodyMedium
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(16.dp))
-                    }
-                }
-            }
-
+        },
+        bottomBar = {
+            // 底部固定「取消 / 保存」，不使用带阴影的容器
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.Center
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically
             ) {
+                // 手动切换输入模式（和原来一致）：短信=保存原文，取件码=按识别结果生成
                 TextButton(
                     onClick = {
-                        isSms = !isSms
+                        isSmsMode = !isSmsMode
                         lockerEntries = emptyList()
                     }
                 ) {
-                    if (isSms) Text(text = "输入取件码") else Text(text = "输入短信")
+                    Text(if (isSmsMode) "输入取件码" else "输入短信")
                 }
-                Spacer(modifier = Modifier.width(8.dp))
+                Spacer(modifier = Modifier.weight(1f))
+                OutlinedButton(onClick = { navController.navigateUp() }) {
+                    Text("取消")
+                }
+                Spacer(modifier = Modifier.width(12.dp))
                 Button(
                     enabled = generatedSmsList.isNotEmpty(),
                     onClick = {
@@ -350,9 +225,183 @@ fun AddCustomSmsScreen(
 
                     }
                 ) {
-                    Text(text = "点击保存")
+                    Text("保存")
                 }
             }
+        }
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+            verticalArrangement = Arrangement.Top
+        ) {
+            // 我输入了什么：待识别的内容
+            Text(
+                text = "识别内容",
+                style = MaterialTheme.typography.titleSmall
+            )
+            OutlinedTextField(
+                value = sms,
+                onValueChange = {
+                    sms = it
+                    parseInput(it)
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp),
+                placeholder = { Text("粘贴或输入短信 / 取件码") },
+                minLines = 3,
+                maxLines = 8
+            )
+            if (isSmsMode) {
+                Text(
+                    text = "已识别为短信，保存时保留原文（解析不了的短信也可原样保存）；修改识别结果则按修改后的内容生成",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 4.dp)
+                )
+            } else {
+                // 恢复原来的可识别格式说明
+                Text(
+                    text = "自动识别复制内容是取件码还是短信。可识别的复制格式：\n" +
+                        "· 纯取件码：AB-12\n" +
+                        "· 取件码/取货码/提货码 A-683 东山快递（单行或换行，可带冒号）\n" +
+                        "· 1号柜，取件码：324324\n" +
+                        "· 3424-234 到2号快递柜 / 2号快递柜 3424-234（地址含柜/驿站/路等）\n" +
+                        "· 6号柜756412，1号柜144450（多条自动拆分为多条短信，换行与否均可）",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 4.dp)
+                )
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            // 识别出了什么：取件信息 / 取件码 / 取件地址 同屏展示，可手动修正
+            Text(
+                text = "识别结果",
+                style = MaterialTheme.typography.titleSmall
+            )
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp)
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                ) {
+                    if (lockerEntries.isNotEmpty()) {
+                        // 多条"柜号+取件码"清单：逐条列出，保存时生成多条自定义短信
+                        Text(
+                            text = "已识别 ${lockerEntries.size} 条柜号取件码（将生成 ${lockerEntries.size} 条短信）：",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        lockerEntries.forEachIndexed { index, (code, locker) ->
+                            Text(
+                                text = "${index + 1}. $locker  取件码 $code",
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.padding(top = 4.dp)
+                            )
+                        }
+                    } else {
+                        // 取件信息：柜号 / 格口（从当前地址实时识别）
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.LocationOn,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "取件信息",
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                            Spacer(modifier = Modifier.weight(1f))
+                            Text(
+                                text = pickupInfo,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+
+                        OutlinedTextField(
+                            value = pickupCode,
+                            onValueChange = {
+                                // 手动修正识别结果：改为按修正后的内容生成短信
+                                isSmsMode = false
+                                pickupCode = it
+                                isPickupCodeValid = it.isEmpty() || validatePickupCode(it)
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 12.dp),
+                            label = { Text("取件码") },
+                            placeholder = { Text("请输入取件码") },
+                            isError = !isPickupCodeValid,
+                            supportingText = {
+                                if (!isPickupCodeValid && validationMessage.isNotEmpty()) {
+                                    Text(
+                                        text = validationMessage,
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                }
+                            }
+                        )
+
+                        OutlinedTextField(
+                            value = addressSet,
+                            onValueChange = {
+                                // 手动修正识别结果：改为按修正后的内容生成短信
+                                isSmsMode = false
+                                addressSet = it
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 8.dp),
+                            label = { Text("取件地址") },
+                            placeholder = { Text("请输入取件地址") }
+                        )
+                    }
+                }
+            }
+
+            // 将保存的内容预览
+            if (generatedSmsList.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(16.dp))
+                Text(
+                    text = when {
+                        isSmsMode -> "将保存短信原文："
+                        generatedSmsList.size > 1 -> "将保存为（共${generatedSmsList.size}条）："
+                        else -> "将保存为："
+                    },
+                    style = MaterialTheme.typography.titleSmall
+                )
+                SelectionContainer {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp)
+                    ) {
+                        generatedSmsList.forEach { content ->
+                            Text(
+                                text = content,
+                                color = Color(0xFF25AF22),
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.padding(vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
         }
     }
 }
@@ -364,10 +413,11 @@ private val codeKeywordsRegex = """(?:取件码|取货码|提货码|取货号|�
 private val addressSignal = Regex("""柜|驿站|快递|超市|便利店|门面|楼|室|(?<!铁)路|街|道|区|站|店|场|苑|府|厦|村|栋|单元|广场|中心""")
 
 // 地址内出现取件码关键词说明码是关键词引导的，不应走无关键词识别
-private val addressHasCodeKeyword = Regex("""取件码|取货码|提货码|取货号|提货号|签收码|""")
+// 注意：末尾不能有多余的"|"，否则产生空串分支导致 containsMatchIn 恒为 true
+private val addressHasCodeKeyword = Regex("""取件码|取货码|提货码|取货号|提货号|签收码""")
 
 // 识别复制内容中的 取件码+地址：带关键词（正向/倒序）与无关键词（码在前/码在后），返回 取件码 to 地址
-private fun parseStructuredContent(text: String): Pair<String, String>? {
+internal fun parseStructuredContent(text: String): Pair<String, String>? {
     val trimmed = text.trim()
     // 尝试一：关键词在前，如 "取件码 H-683 东山极兔快递"（单行或换行分隔，可带冒号）
     val forward = Regex("""(?s)^\s*$codeKeywordsRegex\s*[:：]?\s*(.+)$""").find(trimmed)
