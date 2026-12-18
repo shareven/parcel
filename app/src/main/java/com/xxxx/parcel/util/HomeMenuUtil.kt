@@ -20,6 +20,11 @@ enum class HomeMenuId(val label: String) {
     PERMISSION_CARD("权限检查卡片"),
     MENU_EDITOR("首页菜单编辑"),
     SHARE_ALL("分享所有待取包裹"),
+    TAOBAO_ORDERS("淘宝订单页"),
+    JD_ORDERS("京东订单页"),
+    PDD_ORDERS("拼多多订单页"),
+    DOUYIN_ORDERS("抖音订单页"),
+    XIANYU_ORDERS("闲鱼订单页"),
 }
 
 // 首页菜单配置：用户在「首页菜单编辑」页选择显示哪些条目及顺序

@@ -32,8 +32,13 @@ import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
 import com.xxxx.parcel.util.HomeMenuId
 import com.xxxx.parcel.util.PermissionCheckUtil
+import com.xxxx.parcel.util.openDouyinOrderList
+import com.xxxx.parcel.util.openJdOrderList
 import com.xxxx.parcel.util.openPddIdentityEntry
+import com.xxxx.parcel.util.openPddOrderList
 import com.xxxx.parcel.util.openTaobaoIdentityEntry
+import com.xxxx.parcel.util.openTaobaoOrderList
+import com.xxxx.parcel.util.openXianyuOrderList
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -139,6 +144,11 @@ fun HomeTopBar(
                                     HomeMenuId.PERMISSION_CARD -> PermissionCheckUtil.reset(context)
                                     HomeMenuId.MENU_EDITOR -> navController.navigate("menu_editor")
                                     HomeMenuId.SHARE_ALL -> navController.navigate("share_all")
+                                    HomeMenuId.TAOBAO_ORDERS -> openTaobaoOrderList(context)
+                                    HomeMenuId.JD_ORDERS -> openJdOrderList(context)
+                                    HomeMenuId.PDD_ORDERS -> openPddOrderList(context)
+                                    HomeMenuId.DOUYIN_ORDERS -> openDouyinOrderList(context)
+                                    HomeMenuId.XIANYU_ORDERS -> openXianyuOrderList(context)
                                 }
                             }
                         )

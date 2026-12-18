@@ -72,8 +72,13 @@ import com.xxxx.parcel.util.getTimeSort
 import com.xxxx.parcel.util.hasNewFeatureDot
 import com.xxxx.parcel.util.markNewFeatureSeen
 import com.xxxx.parcel.util.newFeatureKeys
+import com.xxxx.parcel.util.openDouyinOrderList
+import com.xxxx.parcel.util.openJdOrderList
 import com.xxxx.parcel.util.openPddIdentityEntry
+import com.xxxx.parcel.util.openPddOrderList
 import com.xxxx.parcel.util.openTaobaoIdentityEntry
+import com.xxxx.parcel.util.openTaobaoOrderList
+import com.xxxx.parcel.util.openXianyuOrderList
 import com.xxxx.parcel.util.saveCodeTimeMode
 import com.xxxx.parcel.util.saveHorizontalLayout
 import com.xxxx.parcel.util.savePreferLockerAddress
@@ -294,6 +299,24 @@ fun SettingsScreen(
                                 }
                                 SettingEntryRow("拼多多身份码", "打开拼多多身份码页面", null, isSeniorMode) {
                                     openPddIdentityEntry(context)
+                                }
+                            }
+                            // 电商平台订单页：一键直达各平台 App 的订单列表，方便核对取件信息
+                            SettingsCard {
+                                SettingEntryRow("淘宝订单页", "打开淘宝「我的订单」", null, isSeniorMode) {
+                                    openTaobaoOrderList(context)
+                                }
+                                SettingEntryRow("京东订单页", "打开京东「我的订单」", null, isSeniorMode) {
+                                    openJdOrderList(context)
+                                }
+                                SettingEntryRow("拼多多订单页", "打开拼多多「我的订单」", null, isSeniorMode) {
+                                    openPddOrderList(context)
+                                }
+                                SettingEntryRow("抖音订单页", "打开抖音「全部订单」", null, isSeniorMode) {
+                                    openDouyinOrderList(context)
+                                }
+                                SettingEntryRow("闲鱼订单页", "打开闲鱼「我买到的」", null, isSeniorMode) {
+                                    openXianyuOrderList(context)
                                 }
                             }
                             // 自动识别的开关、权限与每日提醒
