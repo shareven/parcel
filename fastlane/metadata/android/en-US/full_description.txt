@@ -10,11 +10,13 @@ You can add custom rules to improve the parsing effect.
 
 🔔 Supports monitoring third-party app notifications to automatically save pickup codes—making it much easier to help friends on WeChat pick up their packages.
 
+📤 Share all pending pickup codes in one tap—copy or send via WeChat, and the recipient's app saves them automatically.
+
 ⚡ Enabling notification access also helps keep the background process alive for real-time widget updates.
 
 🏷️ Supports address categorization; group multiple addresses under one label for easier viewing.
 
-⏰ Daily reminder: checks for uncollected packages at a fixed time every day and notifies you on time (ColorOS Live Capsule / Xiaomi Super Island).
+⏰ Daily reminder: checks for uncollected packages at set times every day, with multiple reminder times supported (ColorOS Live Capsule / Xiaomi Super Island).
 
 🧩 Customizable home menu: hide entries you don't need, reorder by long-press drag, with a full-featured settings page.
 

@@ -266,8 +266,10 @@ fun AboutScreen(navController: NavController) {
                 FeatureItem("长按取件码可添加备注、分享")
                 FeatureItem("支持淘宝身份码和拼多多身份码")
                 FeatureItem("监听第三方 App 通知，自动保存取件码消息，帮微信朋友取快递更方便")
+                FeatureItem("一键汇总所有待取包裹的取件码，复制或微信分享给家人，对方自动识别保存")
                 FeatureItem("开启通知监听权限，后台进程保活，实时更新桌面卡片")
                 FeatureItem("支持地址归类，把多个地址加入同一地址标签，方便查看")
+                FeatureItem("支持每日提醒，每天固定时间检查未取快递并通知，可设置多个提醒时间")
                 FeatureItem("支持长辈模式，大字体，方便长辈使用")
             }
 
