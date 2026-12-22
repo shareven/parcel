@@ -223,6 +223,12 @@
             android:exported="false"
             android:foregroundServiceType="shortService" />
 
+        <!-- 仅用于切换启用状态触发 PACKAGE_CHANGED，让系统重新绑定通知监听 -->
+        <receiver
+            android:name=".receiver.RebindTriggerReceiver"
+            android:exported="false"
+            android:enabled="false" />
+
         <receiver
             android:name=".receiver.BootReceiver"
             android:exported="false">

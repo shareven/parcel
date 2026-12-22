@@ -8,6 +8,7 @@ import android.os.Bundle
 import android.content.Context
 import android.content.Intent
 import android.content.ComponentName
+import android.content.pm.PackageManager
 import android.content.ServiceConnection
 import android.os.Handler
 import android.os.IBinder
@@ -39,6 +40,8 @@ import com.xxxx.parcel.util.getSystemSmsNotifySwitch
 import com.xxxx.parcel.util.hasCustomSameDayBody
 import com.xxxx.parcel.util.parseLockerEntries
 import com.xxxx.parcel.ui.parseStructuredContent
+import com.xxxx.parcel.receiver.RebindTriggerReceiver
+import java.util.concurrent.atomic.AtomicLong
 
 class ParcelNotificationListenerService : NotificationListenerService() {
 
@@ -84,17 +87,25 @@ class ParcelNotificationListenerService : NotificationListenerService() {
 
         // 进程被系统杀掉后，部分系统（如 ColorOS 关闭自启动时）不会再重新绑定监听：AMS 里监听的 ServiceRecord
         // 挂着但没有进程，通知服务却认为仍已绑定，requestRebind 直接返回“already bound”。此时自己 bindService
-        // 把监听服务在本进程拉起来，系统会把 binder 重新发布给那条挂着的连接，从而触发 onListenerConnected
+        // 把监听服务在本进程拉起来，系统会把 binder 重新发布给那条挂着的连接，从而触发 onListenerConnected。
+        // 如果通知服务那边连挂着的连接都没了（例如刚覆盖安装过），自绑定救不回来，再由 triggerSystemRebind 让系统重新绑定
         @Volatile
         private var selfBinding: ServiceConnection? = null
         @Volatile
         private var selfBindingContext: Context? = null
         private val selfBindingHandler = Handler(Looper.getMainLooper())
         private const val SELF_BINDING_MAX_MS = 10_000L
+        private const val SYSTEM_REBIND_DELAY_MS = 1_500L
+        private const val SYSTEM_REBIND_THROTTLE_MS = 10 * 60_000L
+        private val lastSystemRebindAt = AtomicLong(0L)
 
         fun kickStartBinding(context: Context) {
             if (isConnected || selfBinding != null) return
             val appContext = context.applicationContext
+            // 自绑定后 1.5 秒还没连上，说明通知服务没有挂在监听的 ServiceRecord 上，改让系统重新走绑定流程
+            selfBindingHandler.postDelayed({
+                if (!isConnected) triggerSystemRebind(appContext)
+            }, SYSTEM_REBIND_DELAY_MS)
             val conn = object : ServiceConnection {
                 override fun onServiceConnected(name: ComponentName, service: IBinder) {}
                 override fun onServiceDisconnected(name: ComponentName) {}
@@ -124,6 +135,32 @@ class ParcelNotificationListenerService : NotificationListenerService() {
                     ctx.unbindService(conn)
                 } catch (_: Throwable) {
                 }
+            }
+        }
+
+        // 监听器没有主动解绑过时 requestRebind 是空操作（AOSP setComponentState 直接 return），系统也不会自行重绑。
+        // 切换自身一个空组件的启用状态会广播 PACKAGE_CHANGED，通知服务收到后 rebindServices 重新绑定所有已授权的监听器，
+        // 等效于用户在通知栏把「取件码」磁贴关一下再开
+        private fun triggerSystemRebind(context: Context) {
+            if (isConnected) return
+            val now = System.currentTimeMillis()
+            val last = lastSystemRebindAt.get()
+            if (now - last < SYSTEM_REBIND_THROTTLE_MS) return
+            if (!lastSystemRebindAt.compareAndSet(last, now)) return
+            try {
+                val pm = context.packageManager
+                val comp = ComponentName(context, RebindTriggerReceiver::class.java)
+                val enabled =
+                    pm.getComponentEnabledSetting(comp) == PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+                pm.setComponentEnabledSetting(
+                    comp,
+                    if (enabled) PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+                    else PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+                    PackageManager.DONT_KILL_APP
+                )
+                addLog(context, "通知监听未连接，已让系统重新绑定")
+            } catch (e: Throwable) {
+                addLog(context, "让系统重新绑定失败: ${e.message}")
             }
         }
 
