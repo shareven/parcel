@@ -7,6 +7,11 @@ import android.app.Service
 import android.os.Bundle
 import android.content.Context
 import android.content.Intent
+import android.content.ComponentName
+import android.content.ServiceConnection
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
 import android.util.Log
 import androidx.core.app.NotificationManagerCompat
 import android.os.Build
@@ -77,6 +82,51 @@ class ParcelNotificationListenerService : NotificationListenerService() {
         private val PICKUP_KEYWORDS =
             listOf("取件", "驿站", "快递", "丰巢", "菜鸟", "包裹", "柜", "取", "码")
 
+        // 进程被系统杀掉后，部分系统（如 ColorOS 关闭自启动时）不会再重新绑定监听：AMS 里监听的 ServiceRecord
+        // 挂着但没有进程，通知服务却认为仍已绑定，requestRebind 直接返回“already bound”。此时自己 bindService
+        // 把监听服务在本进程拉起来，系统会把 binder 重新发布给那条挂着的连接，从而触发 onListenerConnected
+        @Volatile
+        private var selfBinding: ServiceConnection? = null
+        @Volatile
+        private var selfBindingContext: Context? = null
+        private val selfBindingHandler = Handler(Looper.getMainLooper())
+        private const val SELF_BINDING_MAX_MS = 10_000L
+
+        fun kickStartBinding(context: Context) {
+            if (isConnected || selfBinding != null) return
+            val appContext = context.applicationContext
+            val conn = object : ServiceConnection {
+                override fun onServiceConnected(name: ComponentName, service: IBinder) {}
+                override fun onServiceDisconnected(name: ComponentName) {}
+            }
+            val bound = try {
+                appContext.bindService(
+                    Intent(appContext, ParcelNotificationListenerService::class.java),
+                    conn,
+                    Context.BIND_AUTO_CREATE
+                )
+            } catch (_: Throwable) {
+                false
+            }
+            if (!bound) return
+            selfBinding = conn
+            selfBindingContext = appContext
+            selfBindingHandler.postDelayed({ releaseSelfBinding() }, SELF_BINDING_MAX_MS)
+        }
+
+        private fun releaseSelfBinding() {
+            val conn = selfBinding ?: return
+            val ctx = selfBindingContext
+            selfBinding = null
+            selfBindingContext = null
+            if (ctx != null) {
+                try {
+                    ctx.unbindService(conn)
+                } catch (_: Throwable) {
+                }
+            }
+        }
+
         // 应用回到前台时无条件扫一遍通知栏：进程被冻结时绑定还在、但通知回调可能没送达，这种情况重连补处理覆盖不到
         fun rescanNotifications() {
             val service = instance ?: return
@@ -129,6 +179,7 @@ class ParcelNotificationListenerService : NotificationListenerService() {
     override fun onListenerConnected() {
         super.onListenerConnected()
         isConnected = true
+        releaseSelfBinding()
         val context = applicationContext
         val now = System.currentTimeMillis()
         if (now - lastConnectedLogAt > 2_000L) {

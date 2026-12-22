@@ -183,7 +183,11 @@ class ListenerKeepAliveService : Service() {
             if (!isListenerEnabled(context)) return
             val now = System.currentTimeMillis()
             val last = lastRebindAt.get()
-            if (now - last < REBIND_THROTTLE_MS) return
+            if (now - last < REBIND_THROTTLE_MS) {
+                // 节流期内不再请求系统，但僵尸绑定只能靠自救解除，每次检查都拉起一次监听服务
+                ParcelNotificationListenerService.kickStartBinding(context)
+                return
+            }
             if (!lastRebindAt.compareAndSet(last, now)) return
             val detail = listOfNotNull(
                 getListenerLastConnectedAt(context).takeIf { it > 0 }
@@ -264,6 +268,8 @@ class ListenerKeepAliveService : Service() {
                 )
             } catch (_: Throwable) {
             }
+            // 系统在进程被杀后可能不再重绑且 requestRebind 无效，自己把监听服务拉起来兜底
+            ParcelNotificationListenerService.kickStartBinding(context)
         }
 
         private fun scheduleFastRetry() {
