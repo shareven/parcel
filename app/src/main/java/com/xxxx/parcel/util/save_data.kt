@@ -317,6 +317,8 @@ private val NEW_FEATURES: Map<String, NewFeature> = mapOf(
     "reminder" to NewFeature(tab = 1, sinceVersion = 73),        // 每日提醒
     "share_all" to NewFeature(tab = 1, sinceVersion = 73),       // 分享所有待取包裹
     "notification_listen" to NewFeature(tab = 1, sinceVersion = 75), // 第三方 APP 通知监听
+    "jd_identity" to NewFeature(tab = 1, sinceVersion = 75),      // 京东身份码
+    "cainiao_identity" to NewFeature(tab = 1, sinceVersion = 75), // 菜鸟身份码
 )
 
 // 当前登记为新功能的条目 key；指定 tab 时只返回该分栏内的，供 Tab 标题汇总显示红点

@@ -356,11 +356,17 @@ fun SettingsScreen(
                                 SettingEntryRow("拼多多身份码", "打开拼多多身份码页面", null, isSeniorMode) {
                                     openPddIdentityEntry(context)
                                 }
-                                SettingEntryRow("京东身份码", "打开京东身份码页面", null, isSeniorMode) {
-                                    openJdIdentityEntry(context)
+                                SettingEntryRow(
+                                    "京东身份码", "打开京东身份码页面", null, isSeniorMode,
+                                    showDot = "jd_identity" in unseenFeatures
+                                ) {
+                                    dismissNewFeature("jd_identity") { openJdIdentityEntry(context) }
                                 }
-                                SettingEntryRow("菜鸟身份码", "打开菜鸟裹裹身份码页面", null, isSeniorMode) {
-                                    openCainiaoIdentityEntry(context)
+                                SettingEntryRow(
+                                    "菜鸟身份码", "打开菜鸟裹裹身份码页面", null, isSeniorMode,
+                                    showDot = "cainiao_identity" in unseenFeatures
+                                ) {
+                                    dismissNewFeature("cainiao_identity") { openCainiaoIdentityEntry(context) }
                                 }
                             }
                             // 电商平台订单页：一键直达各平台 App 的订单列表，方便核对取件信息
