@@ -7,10 +7,10 @@ import android.content.ComponentName
 import android.content.Context
 import android.os.Build
 import android.os.PowerManager
-import android.service.notification.NotificationListenerService
 import android.service.quicksettings.TileService
-import com.xxxx.parcel.service.ParcelNotificationListenerService
+import com.xxxx.parcel.service.ListenerKeepAliveService
 import com.xxxx.parcel.service.NotificationAccessTileService
+import com.xxxx.parcel.service.ParcelNotificationListenerService
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.imePadding
@@ -26,8 +27,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
@@ -44,7 +48,9 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Divider
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Button
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.DisposableEffect
@@ -69,7 +75,14 @@ import com.xxxx.parcel.util.getMainSwitch
 import com.xxxx.parcel.util.setMainSwitch
 import com.xxxx.parcel.util.getAppSwitch
 import com.xxxx.parcel.util.setAppSwitch
-import com.xxxx.parcel.util.getAppTitle
+import com.xxxx.parcel.util.getListenTitleFilter
+import com.xxxx.parcel.util.getFallbackAddress
+import com.xxxx.parcel.util.setFallbackAddress
+import com.xxxx.parcel.util.getCustomListenPackages
+import com.xxxx.parcel.util.addCustomListenPackage
+import com.xxxx.parcel.util.removeCustomListenPackage
+import com.xxxx.parcel.util.getLaunchableApps
+import com.xxxx.parcel.util.getAppLabel
 import com.xxxx.parcel.util.setAppTitle
 import com.xxxx.parcel.util.getAppTitles
 import com.xxxx.parcel.util.setAppTitles
@@ -92,9 +105,9 @@ fun UseNotificationScreen(navController: NavController) {
     val xhsPackage = ThirdPartyDefaults.XHS_PACKAGE
     val wechatPackage = ThirdPartyDefaults.WECHAT_PACKAGE
 
-    var pddTitle by remember { mutableStateOf(getAppTitle(context, pddPackage).ifBlank { ThirdPartyDefaults.defaultTitleFor(pddPackage) }) }
-    var douyinTitle by remember { mutableStateOf(getAppTitle(context, douyinPackage).ifBlank { ThirdPartyDefaults.defaultTitleFor(douyinPackage) }) }
-    var xhsTitle by remember { mutableStateOf(getAppTitle(context, xhsPackage).ifBlank { ThirdPartyDefaults.defaultTitleFor(xhsPackage) }) }
+    var pddTitle by remember { mutableStateOf(getListenTitleFilter(context, pddPackage)) }
+    var douyinTitle by remember { mutableStateOf(getListenTitleFilter(context, douyinPackage)) }
+    var xhsTitle by remember { mutableStateOf(getListenTitleFilter(context, xhsPackage)) }
     var wechatTitles by remember { mutableStateOf(getAppTitles(context, wechatPackage, count = 5, defaultFirst = ThirdPartyDefaults.WECHAT_DEFAULT_FIRST)) }
 
     var mainEnabled by remember { mutableStateOf(getMainSwitch(context)) }
@@ -110,6 +123,36 @@ fun UseNotificationScreen(navController: NavController) {
     var smsCandidates by remember { mutableStateOf(listOf<Pair<String, String>>()) }
     var showSmsPicker by remember { mutableStateOf(false) }
     var selectedSmsPkg by remember { mutableStateOf(getSystemSmsPackages(context).firstOrNull()) }
+
+    // 用户自定义添加的监听应用，以及「监听更多 APP」选择弹窗
+    var customPackages by remember { mutableStateOf(getCustomListenPackages(context)) }
+    var showAppPicker by remember { mutableStateOf(false) }
+    var installedApps by remember { mutableStateOf<List<Pair<String, String>>?>(null) }
+
+    LaunchedEffect(showAppPicker) {
+        if (showAppPicker) installedApps = getLaunchableApps(context)
+    }
+
+    if (showAppPicker) {
+        AppPickerDialog(
+            installedApps = installedApps ?: emptyList(),
+            loading = installedApps == null,
+            addedPackages = (
+                customPackages + listOf(
+                    pddPackage, douyinPackage, xhsPackage, wechatPackage,
+                    ThirdPartyDefaults.TAOBAO_PACKAGE
+                )
+            ).toSet(),
+            onPick = { pkg ->
+                addCustomListenPackage(context, pkg)
+                // 添加即开启监听；监听标题默认为空（不过滤）
+                setAppSwitch(context, pkg, true)
+                customPackages = customPackages + pkg
+                showAppPicker = false
+            },
+            onDismiss = { showAppPicker = false }
+        )
+    }
 
     LaunchedEffect(Unit) {
         hasPermission = isNotificationAccessGranted(context)
@@ -208,12 +251,9 @@ fun UseNotificationScreen(navController: NavController) {
                             if (checked && !hasPermission) {
                                 openNotificationAccessSettings(context)
                             } else if (checked && hasPermission) {
-                                // 已授权且开启主开关时，主动请求系统重新绑定通知监听服务
-                                try {
-                                    NotificationListenerService.requestRebind(
-                                        ComponentName(context, ParcelNotificationListenerService::class.java)
-                                    )
-                                } catch (_: Exception) {}
+                                // 已授权且开启主开关时（应用在前台），启动保活服务并在监听未连接时请求重绑
+                                ListenerKeepAliveService.start(context)
+                                ListenerKeepAliveService.requestRebindIfDisconnected(context, "开启主开关")
                             }
 
                             // 重新读取一次授权状态以刷新页面提示
@@ -480,11 +520,166 @@ fun UseNotificationScreen(navController: NavController) {
 
                     Spacer(modifier = Modifier.height(12.dp))
 
+                    SimpleThirdPartyCard(
+                        appName = "淘宝",
+                        packageName = ThirdPartyDefaults.TAOBAO_PACKAGE,
+                        enabled = controlsEnabled
+                    )
+
+                    // 用户自定义添加的应用：默认开启，监听标题为空（不过滤），可删除
+                    customPackages.forEach { pkg ->
+                        Spacer(modifier = Modifier.height(12.dp))
+                        SimpleThirdPartyCard(
+                            appName = getAppLabel(context, pkg),
+                            packageName = pkg,
+                            enabled = controlsEnabled,
+                            onRemove = {
+                                customPackages = customPackages - pkg
+                                removeCustomListenPackage(context, pkg)
+                            }
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    OutlinedButton(
+                        onClick = {
+                            installedApps = null
+                            showAppPicker = true
+                        },
+                        enabled = controlsEnabled,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Filled.Add, contentDescription = null)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("监听更多 APP")
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    // 运行日志入口：标题未匹配、解析失败等原因都记录在这里
+                    Button(
+                        onClick = { navController.navigate("logs") },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.List, contentDescription = null)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("运行日志")
+                    }
+
                     Spacer(modifier = Modifier.height(16.dp))
                 }
 
         }
     }
+}
+
+// 单标题第三方应用监听卡片（淘宝、京东及自定义添加的应用），开关与标题随包名保存
+@Composable
+private fun SimpleThirdPartyCard(appName: String, packageName: String, enabled: Boolean, onRemove: (() -> Unit)? = null) {
+    val context = LocalContext.current
+    var title by remember(packageName) {
+        mutableStateOf(getListenTitleFilter(context, packageName))
+    }
+    var checked by remember(packageName) { mutableStateOf(getAppSwitch(context, packageName)) }
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+        shape = RoundedCornerShape(12.dp)
+    ) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            AppListenItem(
+                appName = appName,
+                packageName = packageName,
+                titleText = title,
+                checked = checked,
+                onCheckedChange = { value ->
+                    if (enabled) {
+                        checked = value
+                        setAppSwitch(context, packageName, value)
+                    }
+                },
+                onTitleChange = { new ->
+                    title = new
+                    setAppTitle(context, packageName, new)
+                },
+                enabled = enabled,
+                onRemove = onRemove
+            )
+        }
+    }
+}
+
+// 「监听更多 APP」应用选择弹窗：列出带桌面图标的应用（应用名 + 包名），支持按名称或包名搜索
+@Composable
+private fun AppPickerDialog(
+    installedApps: List<Pair<String, String>>,
+    loading: Boolean,
+    addedPackages: Set<String>,
+    onPick: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var query by remember { mutableStateOf("") }
+    val filtered = remember(installedApps, query) {
+        val q = query.trim()
+        if (q.isEmpty()) installedApps
+        else installedApps.filter { (pkg, label) ->
+            label.contains(q, ignoreCase = true) || pkg.contains(q, ignoreCase = true)
+        }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("选择要监听的 APP") },
+        text = {
+            Column {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    label = { Text("搜索应用名称或包名") }
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp)) {
+                    when {
+                        loading -> item { Text("正在读取应用列表…") }
+                        filtered.isEmpty() -> item { Text(if (query.isBlank()) "未读取到应用列表" else "没有匹配的应用") }
+                        else -> filtered.forEach { (pkg, label) ->
+                            item(key = pkg) {
+                                val added = pkg in addedPackages
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .then(if (added) Modifier else Modifier.clickable { onPick(pkg) })
+                                        .padding(vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(text = label, style = MaterialTheme.typography.bodyLarge)
+                                        Text(
+                                            text = pkg,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    if (added) {
+                                        Text(
+                                            text = "已添加",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("关闭") }
+        }
+    )
 }
 
 @Composable
@@ -496,7 +691,13 @@ fun AppListenItem(
     onCheckedChange: (Boolean) -> Unit,
     onTitleChange: (String) -> Unit,
     enabled: Boolean,
+    onRemove: (() -> Unit)? = null,
 ) {
+    // 备用地址：未设置时显示平台名（自定义应用为桌面应用名），用户清空则不兜底
+    val context = LocalContext.current
+    var fallbackAddress by remember(packageName) {
+        mutableStateOf(getFallbackAddress(context, packageName))
+    }
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -504,6 +705,11 @@ fun AppListenItem(
         ) {
             Text(text = appName, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
             Switch(checked = checked, onCheckedChange = onCheckedChange, enabled = enabled)
+            if (onRemove != null) {
+                IconButton(onClick = onRemove, enabled = enabled) {
+                    Icon(Icons.Filled.Delete, contentDescription = "移除监听")
+                }
+            }
         }
         Spacer(modifier = Modifier.height(8.dp))
         OutlinedTextField(
@@ -513,7 +719,25 @@ fun AppListenItem(
             modifier = Modifier.fillMaxWidth(),
             label = { Text("监听标题") },
             singleLine = true,
-            placeholder = { Text("请输入要匹配的通知标题") }
+            placeholder = { Text(if (titleText.isBlank()) "留空则不过滤标题，识别到取件码即保存" else "请输入要匹配的通知标题") }
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        OutlinedTextField(
+            value = fallbackAddress,
+            onValueChange = {
+                fallbackAddress = it
+                setFallbackAddress(context, packageName, it)
+            },
+            enabled = enabled,
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text("备用地址") },
+            singleLine = true
+        )
+        Text(
+            text = "通知内容里识别到取件码但没有识别到地址时，填入这个地址",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 4.dp)
         )
     }
 }

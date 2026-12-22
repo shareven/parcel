@@ -11,6 +11,11 @@
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.APP_MESSAGING" />
         </intent>
+        <!-- 「监听更多 APP」：列出带桌面图标的应用供用户选择（启动器意图可见性声明，无需 QUERY_ALL_PACKAGES 权限） -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
         <package android:name="com.android.mms" />
         <package android:name="com.google.android.apps.messaging" />
         <package android:name="com.miui.mms" />
@@ -34,6 +39,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <!-- 每日提醒倒计时：提醒前 60 秒拉起短时前台服务持有 CPU，按系统时钟掐点发提醒 -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SHORT_SERVICE" />
+    <!-- 通知监听保活服务：dataSync 前台服务在 Android 15+ 有 6 小时后台超时，超时不停止会被系统杀死，故使用无时长限制的 specialUse -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <!-- 设备重启后接收 BOOT_COMPLETED 以重新绑定通知监听服务 -->
@@ -168,17 +175,28 @@
             </intent-filter>
         </receiver>
 
-        <!-- 通知监听服务，用于从第三方APP通知中提取取件码/短信内容 -->
+        <!-- 通知监听服务，用于从第三方APP通知中提取取件码/短信内容。
+             不在此服务上调用 startForeground：dataSync 类型在 Android 15+ 有 6 小时后台超时，
+             超时后进程会被系统杀死导致监听失效，保活改由下方 ListenerKeepAliveService 负责 -->
         <service
             android:name=".service.ParcelNotificationListenerService"
             android:label="Parcel Notification Service"
             android:enabled="true"
             android:exported="false"
-            android:foregroundServiceType="dataSync"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
             <intent-filter>
                 <action android:name="android.service.notification.NotificationListenerService" />
             </intent-filter>
+        </service>
+
+        <!-- 常驻保活前台服务：保持进程存活并定期检查/恢复通知监听连接 -->
+        <service
+            android:name=".service.ListenerKeepAliveService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Keep the process alive so the notification listener stays connected and pickup-code notifications are captured" />
         </service>
 
         <!-- 快速设置磁贴：通知监听开关入口 -->
@@ -214,6 +232,11 @@
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
+
+        <!-- 保活兜底闹钟 -->
+        <receiver
+            android:name=".receiver.KeepAliveAlarmReceiver"
+            android:exported="false" />
 
         <!-- 每日未取件提醒 -->
         <receiver

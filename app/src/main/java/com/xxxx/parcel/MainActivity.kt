@@ -12,7 +12,6 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
-import android.service.notification.NotificationListenerService
 import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -71,6 +70,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.xxxx.parcel.widget.ParcelWidgetXL
+import com.xxxx.parcel.service.ListenerKeepAliveService
 import com.xxxx.parcel.service.ParcelNotificationListenerService
 import com.xxxx.parcel.ui.LogScreen
 import com.xxxx.parcel.util.addLog
@@ -293,10 +293,11 @@ class MainActivity : ComponentActivity() {
             val hasAccess = hasNotificationAccess(this)
             val mainEnabled = getMainSwitch(this)
             if (hasAccess && mainEnabled) {
-                NotificationListenerService.requestRebind(
-                    ComponentName(this, ParcelNotificationListenerService::class.java)
-                )
-                Log.d("MainActivity", "Requested rebind on app start")
+                // 应用在前台，是启动常驻保活前台服务的可靠时机
+                ListenerKeepAliveService.start(this)
+                // 监听未连接时才请求重绑，避免每次打开应用都重连造成通知遗漏
+                ListenerKeepAliveService.requestRebindIfDisconnected(this, "应用启动检查")
+                Log.d("MainActivity", "Requested keep-alive / rebind on app start")
             } else {
                 Log.d("MainActivity", "Skip rebind: hasAccess=$hasAccess mainEnabled=$mainEnabled")
             }
@@ -354,6 +355,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        // 回到前台是启动保活服务/重绑监听的可靠时机，并补扫一遍通知栏，覆盖冻结期间漏掉的通知
+        rebindNotificationListenerIfNeeded()
+        ParcelNotificationListenerService.rescanNotifications()
         // 从系统设置页返回时：短信权限被开启/关闭后同步状态（权限检查卡片可跳转去开启）
         val smsGranted = PermissionUtil.hasSmsPermissions(this)
         if (smsGranted != hasPermissionState.value) {

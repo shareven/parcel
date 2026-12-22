@@ -1,6 +1,7 @@
 package com.xxxx.parcel.util
 
 import android.content.Context
+import android.content.Intent
 import android.content.SharedPreferences
 import android.util.Log
 import com.xxxx.parcel.model.SmsModel
@@ -237,6 +238,24 @@ fun saveShowCompartment(context: Context, show: Boolean) {
     }
 }
 
+// 同天同取件码的短信与通知保存的条目只显示短信那条（短信有真实地址）；默认开启
+fun saveHideDupCustomSms(context: Context, hide: Boolean) {
+    try {
+        val prefs = context.getSharedPreferences("parcel_prefs", Context.MODE_PRIVATE)
+        prefs.edit().putBoolean("hide_dup_custom_sms", hide).apply()
+    } catch (_: Exception) {
+    }
+}
+
+fun getHideDupCustomSms(context: Context): Boolean {
+    return try {
+        val prefs = context.getSharedPreferences("parcel_prefs", Context.MODE_PRIVATE)
+        prefs.getBoolean("hide_dup_custom_sms", true)
+    } catch (_: Exception) {
+        true
+    }
+}
+
 fun getShowCompartment(context: Context): Boolean {
     return try {
         val prefs = context.getSharedPreferences("parcel_prefs", Context.MODE_PRIVATE)
@@ -292,10 +311,12 @@ private val NEW_FEATURES: Map<String, NewFeature> = mapOf(
     "code_time" to NewFeature(tab = 0, sinceVersion = 73),       // 取件码时间显示
     "widget_pin" to NewFeature(tab = 0, sinceVersion = 73),      // 添加桌面卡片
     "menu_editor" to NewFeature(tab = 0, sinceVersion = 73),     // 首页菜单编辑
+    "hide_dup_custom" to NewFeature(tab = 0, sinceVersion = 75), // 重复取件码只显示短信
     // 功能
     "add_sms" to NewFeature(tab = 1, sinceVersion = 73),         // 添加取件码
     "reminder" to NewFeature(tab = 1, sinceVersion = 73),        // 每日提醒
     "share_all" to NewFeature(tab = 1, sinceVersion = 73),       // 分享所有待取包裹
+    "notification_listen" to NewFeature(tab = 1, sinceVersion = 75), // 第三方 APP 通知监听
 )
 
 // 当前登记为新功能的条目 key；指定 tab 时只返回该分栏内的，供 Tab 标题汇总显示红点
@@ -507,6 +528,14 @@ fun getTitleForPackage(context: Context, packageName: String, defaultTitle: Stri
     return titles.firstOrNull()?.takeIf { it.isNotBlank() } ?: defaultTitle
 }
 
+// 电商类通知的监听标题过滤值：用户设置过就以设置为准（清空即不过滤标题），未设置过取默认标题
+fun getListenTitleFilter(context: Context, packageName: String): String {
+    val sp = context.getSharedPreferences("MyPrefs", Context.MODE_PRIVATE)
+    val key = "listen_title_${packageName}"
+    if (sp.contains(key)) return sp.getString(key, "") ?: ""
+    return getTitleForPackage(context, packageName, ThirdPartyDefaults.defaultTitleFor(packageName))
+}
+
 fun getTitlesForPackage(context: Context, packageName: String, count: Int = 5, defaultFirst: String? = null): List<String> {
     val sp = context.getSharedPreferences("MyPrefs", Context.MODE_PRIVATE)
     val jsonKey = "listen_titles_${packageName}"
@@ -542,21 +571,102 @@ object ThirdPartyDefaults {
     const val DOUYIN_PACKAGE = "com.ss.android.ugc.aweme"
     const val XHS_PACKAGE = "com.xingin.xhs"
     const val WECHAT_PACKAGE = "com.tencent.mm"
+    const val TAOBAO_PACKAGE = "com.taobao.taobao"
 
     fun defaultTitleFor(packageName: String): String = when (packageName) {
         PDD_PACKAGE -> "商品待取件提醒"
         DOUYIN_PACKAGE -> "包裹已放至自提柜/代收点"
         XHS_PACKAGE -> "订单待取件"
+        TAOBAO_PACKAGE -> "您购买的宝贝已送达代收点"
+        // 自定义添加的应用默认不按标题过滤，识别到取件码即保存；用户可自行填写标题收紧范围
         else -> ""
+    }
+
+    // 运行日志中展示的应用名
+    fun displayNameFor(packageName: String): String = when (packageName) {
+        PDD_PACKAGE -> "PDD"
+        DOUYIN_PACKAGE -> "抖音"
+        XHS_PACKAGE -> "小红书"
+        WECHAT_PACKAGE -> "微信"
+        TAOBAO_PACKAGE -> "淘宝"
+        else -> packageName
     }
 
     const val WECHAT_DEFAULT_FIRST = "老婆"
 }
 
+// 备用地址：通知里识别到取件码但没有地址时填入。未设置时默认为平台名（自定义应用为桌面应用名）
+fun getFallbackAddress(context: Context, packageName: String): String {
+    val sp = context.getSharedPreferences("MyPrefs", Context.MODE_PRIVATE)
+    val key = "fallback_address_${packageName}"
+    if (sp.contains(key)) return sp.getString(key, "") ?: ""
+    val builtIn = ThirdPartyDefaults.displayNameFor(packageName)
+    return if (builtIn != packageName) builtIn else getAppLabel(context, packageName)
+}
+
+fun setFallbackAddress(context: Context, packageName: String, value: String) {
+    context.getSharedPreferences("MyPrefs", Context.MODE_PRIVATE)
+        .edit()
+        .putString("fallback_address_${packageName}", value)
+        .apply()
+}
+
+// 用户通过「监听更多 APP」自定义添加的应用包名列表
+fun getCustomListenPackages(context: Context): List<String> {
+    val json = context.getSharedPreferences("MyPrefs", Context.MODE_PRIVATE)
+        .getString("custom_listen_packages", null) ?: return emptyList()
+    return try {
+        val arr = org.json.JSONArray(json)
+        (0 until arr.length()).map { arr.optString(it) }.filter { it.isNotBlank() }
+    } catch (_: Exception) {
+        emptyList()
+    }
+}
+
+fun addCustomListenPackage(context: Context, packageName: String) {
+    val updated = (getCustomListenPackages(context) + packageName).distinct()
+    context.getSharedPreferences("MyPrefs", Context.MODE_PRIVATE)
+        .edit()
+        .putString("custom_listen_packages", org.json.JSONArray(updated).toString())
+        .apply()
+}
+
+// 移除自定义应用，同时清掉其开关、监听标题与备用地址，避免残留
+fun removeCustomListenPackage(context: Context, packageName: String) {
+    context.getSharedPreferences("MyPrefs", Context.MODE_PRIVATE)
+        .edit()
+        .putString(
+            "custom_listen_packages",
+            org.json.JSONArray(getCustomListenPackages(context) - packageName).toString()
+        )
+        .remove("listen_package_${packageName}")
+        .remove("listen_title_${packageName}")
+        .remove("fallback_address_${packageName}")
+        .apply()
+}
+
+// 应用桌面显示名，取不到时回退为包名
+fun getAppLabel(context: Context, packageName: String): String = runCatching {
+    context.packageManager.getApplicationLabel(context.packageManager.getApplicationInfo(packageName, 0)).toString()
+}.getOrDefault("").ifBlank { packageName }
+
+// 带桌面图标的应用列表（包名 to 应用名），按应用名排序；供「监听更多 APP」选择。
+// 可见范围由 Manifest 中 LAUNCHER 意图的 <queries> 声明保证，无需 QUERY_ALL_PACKAGES 权限
+fun getLaunchableApps(context: Context): List<Pair<String, String>> {
+    val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+    return context.packageManager.queryIntentActivities(intent, 0)
+        .map { it.activityInfo.packageName }
+        .distinct()
+        .filter { it != context.packageName }
+        .map { it to getAppLabel(context, it) }
+        .sortedWith(compareBy({ it.second }, { it.first }))
+}
+
 @kotlinx.serialization.Serializable
 data class LogEntry(val timestamp: Long, val text: String, val version: String = "")
 
-fun addLog(context: Context, text: String) {
+// sync=true 时同步落盘：进程即将被系统回收的场景（如监听断开回调）用，避免异步写入丢失
+fun addLog(context: Context, text: String, sync: Boolean = false) {
     val sp = context.getSharedPreferences("MyPrefs", Context.MODE_PRIVATE)
     val arrStr = sp.getString("logs_json", null)
     val list = try {
@@ -567,7 +677,8 @@ fun addLog(context: Context, text: String) {
     if (list.size > 500) {
         list.subList(0, list.size - 500).clear()
     }
-    sp.edit().putString("logs_json", Json.encodeToString(list)).apply()
+    val editor = sp.edit().putString("logs_json", Json.encodeToString(list))
+    if (sync) editor.commit() else editor.apply()
 }
 
 fun getAppVersionName(context: Context): String {
@@ -576,6 +687,43 @@ fun getAppVersionName(context: Context): String {
         val pInfo = pm.getPackageInfo(context.packageName, 0)
         pInfo.versionName ?: ""
     } catch (_: Exception) { "" }
+}
+
+// ---- 通知监听连接状态的时间戳：持久化保存，进程被系统回收后仍能估算断开时长 ----
+
+fun setListenerLastConnectedAt(context: Context, at: Long) {
+    context.getSharedPreferences("MyPrefs", Context.MODE_PRIVATE)
+        .edit().putLong("listener_last_connected_at", at).apply()
+}
+
+fun getListenerLastConnectedAt(context: Context): Long =
+    context.getSharedPreferences("MyPrefs", Context.MODE_PRIVATE)
+        .getLong("listener_last_connected_at", 0L)
+
+fun setLastCheckOkAt(context: Context, at: Long) {
+    context.getSharedPreferences("MyPrefs", Context.MODE_PRIVATE)
+        .edit().putLong("listener_last_check_ok_at", at).apply()
+}
+
+fun getLastCheckOkAt(context: Context): Long =
+    context.getSharedPreferences("MyPrefs", Context.MODE_PRIVATE)
+        .getLong("listener_last_check_ok_at", 0L)
+
+fun putPrefLong(context: Context, key: String, value: Long) {
+    context.getSharedPreferences("MyPrefs", Context.MODE_PRIVATE).edit().putLong(key, value).apply()
+}
+
+fun getPrefLong(context: Context, key: String): Long =
+    context.getSharedPreferences("MyPrefs", Context.MODE_PRIVATE).getLong(key, 0L)
+
+// 把毫秒时长格式化为“35秒 / 4分31秒 / 1小时20分 / 2天3小时”，用于日志
+fun formatDuration(ms: Long): String {
+    if (ms < 60_000) return "${ms / 1000}秒"
+    val minutes = ms / 60_000
+    if (minutes < 60) return "${minutes}分${(ms % 60_000) / 1000}秒"
+    val hours = minutes / 60
+    if (hours < 24) return "${hours}小时${minutes % 60}分"
+    return "${hours / 24}天${hours % 24}小时"
 }
 
 fun getLogs(context: Context, dayMillis: Long? = null): List<LogEntry> {

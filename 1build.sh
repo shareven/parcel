@@ -8,12 +8,14 @@ APK_NAME="parcel-v${VERSION}.apk"
 sed -i '' "s/最新版本：v[0-9.]*/最新版本：v${VERSION}/" README.md
 echo "README.md 版本号已更新: v${VERSION}"
 
-# 清除缓存  --no-build-cache 告诉 Gradle 忽略所有全局缓存，重新计算所有任务。
-./gradlew clean --no-build-cache
+# 清除构建目录。--no-build-cache 必须加在下面 assembleRelease 那次调用上：
+# clean 与 assembleRelease 是两次独立调用，参数不跨调用生效；否则 compileReleaseKotlin 会从
+# Gradle 构建缓存恢复增量编译的产物，导致 Compose 生成与全量编译不同的字节码，F-Droid 校验不过（issue #59）
+./gradlew clean
 
 # 构建Release版本
 echo "开始构建Parcel Release版本..."
-./gradlew assembleRelease
+./gradlew assembleRelease --no-build-cache
 
 # 检查构建是否成功
 if [ $? -eq 0 ]; then

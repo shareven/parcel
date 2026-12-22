@@ -221,7 +221,7 @@ object ReminderUtil {
         val completedIds = getCustomList(context, "completedIds").toList()
         val mappings = getAddressMappings(context)
         val (smsList, customList) = SmsProcessor.loadMessages(context, getIndex(context))
-        val result = SmsProcessor.process(smsList + customList, parser, completedIds, mappings)
+        val result = SmsProcessor.process(smsList + customList, parser, completedIds, mappings, getHideDupCustomSms(context))
         return result.parcels.flatMap { it.smsDataList }.filter { !it.isCompleted }
     }
 

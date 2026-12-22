@@ -4,35 +4,36 @@ import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.app.Notification
 import android.app.Service
-import android.content.ComponentName
 import android.os.Bundle
 import android.content.Context
 import android.content.Intent
 import android.util.Log
 import androidx.core.app.NotificationManagerCompat
-import androidx.core.app.NotificationCompat
-import android.app.NotificationChannel
-import android.graphics.drawable.Icon
-import android.app.NotificationManager
 import android.os.Build
 import com.xxxx.parcel.model.SmsModel
 import com.xxxx.parcel.util.addCustomSms
 import com.xxxx.parcel.util.SmsParser
-import com.xxxx.parcel.util.getCustomList
 import com.xxxx.parcel.util.getPreferLockerAddress
 import com.xxxx.parcel.util.loadCustomRulesToParser
 import com.xxxx.parcel.util.isMainSwitchEnabled
 import com.xxxx.parcel.util.isAppSwitchEnabled
-import com.xxxx.parcel.util.getTitleForPackage
+import com.xxxx.parcel.util.getListenTitleFilter
+import com.xxxx.parcel.util.getFallbackAddress
+import com.xxxx.parcel.util.getCustomListenPackages
+import com.xxxx.parcel.util.getHideDupCustomSms
+import com.xxxx.parcel.util.getAppLabel
 import com.xxxx.parcel.util.getTitlesForPackage
 import com.xxxx.parcel.util.ThirdPartyDefaults
 import com.xxxx.parcel.util.addLog
+import com.xxxx.parcel.util.formatDuration
+import com.xxxx.parcel.util.getListenerLastConnectedAt
+import com.xxxx.parcel.util.setListenerLastConnectedAt
 import com.xxxx.parcel.util.SmsUtil
 import com.xxxx.parcel.util.getSystemSmsPackages
 import com.xxxx.parcel.util.getSystemSmsNotifySwitch
-import com.xxxx.parcel.util.getSystemSmsPackages
-import com.xxxx.parcel.util.getSystemSmsNotifySwitch
+import com.xxxx.parcel.util.hasCustomSameDayBody
 import com.xxxx.parcel.util.parseLockerEntries
+import com.xxxx.parcel.ui.parseStructuredContent
 
 class ParcelNotificationListenerService : NotificationListenerService() {
 
@@ -43,12 +44,60 @@ class ParcelNotificationListenerService : NotificationListenerService() {
         @Volatile
         private var lastTs: Long = 0L
         private val executor = java.util.concurrent.Executors.newSingleThreadExecutor()
+
+        // 当前是否已连接到系统通知监听，供保活服务与健康检查判断是否需要重连
+        @Volatile
+        var isConnected: Boolean = false
+            private set
+
+        // 正在重放通知栏里的历史通知，此时部分日志不重复记录
+        @Volatile
+        private var isReplaying: Boolean = false
+
+        // 部分系统一次绑定会回调两次 onListenerConnected，2 秒内只记一条日志
+        @Volatile
+        private var lastConnectedLogAt: Long = 0L
+
+        // 当前服务实例，供应用回到前台时触发通知栏补扫
+        @Volatile
+        private var instance: ParcelNotificationListenerService? = null
+
+        // 回到前台补扫的节流：onResume 可能短时间连续触发
+        @Volatile
+        private var lastRescanAt: Long = 0L
+        private const val RESCAN_THROTTLE_MS = 60_000L
+
+        // 距最近一次重绑请求超过这个时间才记“重连耗时”，避免把无关的重连算到旧请求上
+        private const val RECONNECT_COST_WINDOW_MS = 10 * 60_000L
+
+        // 补处理窗口：最少 30 分钟；若上次连接在更早之前，则补到上次连接为止，最多 12 小时
+        private const val REPLAY_MIN_WINDOW_MS = 30 * 60_000L
+        private const val REPLAY_MAX_WINDOW_MS = 12 * 60 * 60_000L
+
+        private val PICKUP_KEYWORDS =
+            listOf("取件", "驿站", "快递", "丰巢", "菜鸟", "包裹", "柜", "取", "码")
+
+        // 应用回到前台时无条件扫一遍通知栏：进程被冻结时绑定还在、但通知回调可能没送达，这种情况重连补处理覆盖不到
+        fun rescanNotifications() {
+            val service = instance ?: return
+            if (!isConnected) return
+            val now = System.currentTimeMillis()
+            if (now - lastRescanAt < RESCAN_THROTTLE_MS) return
+            lastRescanAt = now
+            service.replayRecentNotifications()
+        }
     }
 
     private val pddPackage = ThirdPartyDefaults.PDD_PACKAGE
     private val douyinPackage = ThirdPartyDefaults.DOUYIN_PACKAGE
     private val xhsPackage = ThirdPartyDefaults.XHS_PACKAGE
     private val wechatPackage = ThirdPartyDefaults.WECHAT_PACKAGE
+    private val taobaoPackage = ThirdPartyDefaults.TAOBAO_PACKAGE
+
+    override fun onCreate() {
+        super.onCreate()
+        instance = this
+    }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
@@ -57,42 +106,64 @@ class ParcelNotificationListenerService : NotificationListenerService() {
 
     override fun onListenerDisconnected() {
         super.onListenerDisconnected()
-        val enabled = NotificationManagerCompat.getEnabledListenerPackages(applicationContext)
-            .contains(applicationContext.packageName)
+        isConnected = false
+        val context = applicationContext
+        val now = System.currentTimeMillis()
+        val lastConnected = getListenerLastConnectedAt(context)
+        val duration = if (lastConnected > 0 && now >= lastConnected) {
+            "（本次连接持续 ${formatDuration(now - lastConnected)}）"
+        } else ""
+        val enabled = NotificationManagerCompat.getEnabledListenerPackages(context)
+            .contains(context.packageName)
+        // 断开往往伴随进程被系统回收，日志同步落盘，避免异步写入丢失
+        addLog(
+            context,
+            if (enabled) "通知监听已断开$duration，请求重新绑定" else "通知监听已断开$duration（通知使用权已关闭）",
+            sync = true
+        )
         if (enabled) {
-            val componentName = ComponentName(this, ParcelNotificationListenerService::class.java)
-            requestRebind(componentName)
+            ListenerKeepAliveService.requestRebindNow(context)
         }
     }
 
     override fun onListenerConnected() {
         super.onListenerConnected()
+        isConnected = true
+        val context = applicationContext
+        val now = System.currentTimeMillis()
+        if (now - lastConnectedLogAt > 2_000L) {
+            lastConnectedLogAt = now
+            val requestedAt = ListenerKeepAliveService.lastRebindAtMillis()
+            val cost = if (requestedAt > 0 && now - requestedAt in 1_000..RECONNECT_COST_WINDOW_MS) {
+                "（重连耗时 ${formatDuration(now - requestedAt)}）"
+            } else ""
+            addLog(context, "通知监听已连接$cost")
+        }
+        // 拉起保活前台服务，降低进程被系统回收导致监听断开的概率（后台启动被拒时由其他时机兜底）
+        if (isMainSwitchEnabled(context)) {
+            ListenerKeepAliveService.start(context)
+        }
+        replayRecentNotifications()
+        setListenerLastConnectedAt(context, now)
+    }
+
+    // 重连后补处理断开期间仍在通知栏的通知：窗口从上次连接算起（最少 30 分钟、最多 12 小时），已保存过的内容会跳过
+    private fun replayRecentNotifications() {
         try {
-            val channelId = "parcel_notify_channel"
-            if (Build.VERSION.SDK_INT >= 26) {
-                val mgr = getSystemService(NotificationManager::class.java)
-                if (mgr?.getNotificationChannel(channelId) == null) {
-                    val ch = NotificationChannel(
-                        channelId,
-                        "监听状态",
-                        NotificationManager.IMPORTANCE_MIN
-                    )
-                    ch.setShowBadge(false)
-                    ch.enableLights(false)
-                    ch.enableVibration(false)
-                    mgr?.createNotificationChannel(ch)
-                }
+            isReplaying = true
+            val now = System.currentTimeMillis()
+            val lastConnected = getListenerLastConnectedAt(applicationContext)
+            val cutoff = if (lastConnected > 0) {
+                maxOf(now - REPLAY_MAX_WINDOW_MS, minOf(now - REPLAY_MIN_WINDOW_MS, lastConnected))
+            } else {
+                now - REPLAY_MIN_WINDOW_MS
             }
-            val notif = NotificationCompat.Builder(this, channelId)
-                .setOngoing(true)
-                .setSmallIcon(com.xxxx.parcel.R.drawable.ic_notification_logo)
-                .setLargeIcon(Icon.createWithResource(this, com.xxxx.parcel.R.drawable.ic_notification_logo))
-                .setContentTitle("取件通知监听")
-                .setContentText("监听已开启")
-                .setPriority(NotificationCompat.PRIORITY_MIN)
-                .build()
-            startForeground(1001, notif)
-        } catch (_: Exception) {
+            activeNotifications
+                ?.filter { it.postTime >= cutoff }
+                ?.forEach { onNotificationPosted(it) }
+        } catch (_: Throwable) {
+        } finally {
+            isReplaying = false
         }
     }
 
@@ -111,47 +182,17 @@ class ParcelNotificationListenerService : NotificationListenerService() {
             // 更稳健地提取通知正文，避免因为空文本而提前返回
             val text = extractNotificationText(extras)
             when (pkg) {
-                pddPackage -> {
-                    if (isAppSwitchEnabled(context, pddPackage) && title == getTitleForPackage(
-                            context,
-                            pddPackage,
-                            defaultTitle = ThirdPartyDefaults.defaultTitleFor(pddPackage)
-                        )
-                    ) {
-                        addLog(context, "PDD通知: ${text}")
-                        addNotificationAsCustomSmsIfNotInInboxDelayed(context, text)
-                    }
-                }
-
-                douyinPackage -> {
-                    if (isAppSwitchEnabled(context, douyinPackage) && title == getTitleForPackage(
-                            context,
-                            douyinPackage,
-                            defaultTitle = ThirdPartyDefaults.defaultTitleFor(douyinPackage)
-                        )
-                    ) {
-                        addLog(context, "抖音通知: ${text}")
-                        addNotificationAsCustomSmsIfNotInInboxDelayed(context, text)
-                    }
-                }
-
-                xhsPackage -> {
-                    if (isAppSwitchEnabled(context, xhsPackage) && title == getTitleForPackage(
-                            context,
-                            xhsPackage,
-                            defaultTitle = ThirdPartyDefaults.defaultTitleFor(xhsPackage)
-                        )
-                    ) {
-                        addLog(context, "小红书通知: ${text}")
-                        addNotificationAsCustomSmsIfNotInInboxDelayed(context, text)
-                    }
-                }
+                pddPackage, douyinPackage, xhsPackage, taobaoPackage,
+                in getCustomListenPackages(context) -> handleThirdPartyAppNotification(
+                    context, pkg, title, text,
+                    listOf(
+                        subText,
+                        sbn.notification.tickerText?.toString() ?: "",
+                        extras.getString(Notification.EXTRA_SUMMARY_TEXT) ?: ""
+                    )
+                )
 
                 wechatPackage -> {
-                    val wechatTitle = extras.getString(Notification.EXTRA_TITLE) ?: ""
-                    val wechatConvTitle = extras.getString(Notification.EXTRA_CONVERSATION_TITLE) ?: ""
-                    val wechatSubText = extras.getString(Notification.EXTRA_SUB_TEXT) ?: ""
-                    val wechatTicker = sbn.notification.tickerText?.toString() ?: ""
                     // 微信通知标题通常为会话名；
                     if (isAppSwitchEnabled(context, wechatPackage)) {
                         val titles = getTitlesForPackage(
@@ -171,20 +212,8 @@ class ParcelNotificationListenerService : NotificationListenerService() {
                             .filter { it.isNotEmpty() }
 
                         val matched = normalizedSaved.isNotEmpty() && candidates.any { cand -> normalizedSaved.any { it == cand } }
-                        
-                        if (matched) {
-                            if (text.isNotBlank()) {
-                                // 优先识别"柜号+取件码"特殊格式（如 "6号柜756412，6号柜534065"），逐条保存为自定义短信
-                                val lockerEntries = parseLockerEntries(text)
-                                if (lockerEntries.isNotEmpty()) {
-                                    addLockerEntriesAsCustomSms(context, text, lockerEntries)
-                                } else if (shouldSaveBasedOnParse(context, text)) {
-                                    addNotificationAsCustomSmsIfNotInInboxDelayed(context, text)
-                                }
-                            } else {
-                                addLog(context, "微信通知内容为空，无法提取正文")
-                            }
-                        }
+
+                        handleParsedThirdParty(context, pkg, "微信", matched, text, title.ifBlank { conversationTitle }, emptyList())
                     }
                 }
 
@@ -209,6 +238,105 @@ class ParcelNotificationListenerService : NotificationListenerService() {
         }
     }
 
+    // 电商类及用户自定义添加的应用：监听标题为空表示不过滤；按识别规则处理，识别成功才保存
+    private fun handleThirdPartyAppNotification(
+        context: Context,
+        pkg: String,
+        title: String,
+        text: String,
+        extraFields: List<String>
+    ) {
+        if (!isAppSwitchEnabled(context, pkg)) return
+        val listenTitle = getListenTitleFilter(context, pkg)
+        val matched = listenTitle.isBlank() || title == listenTitle
+        handleParsedThirdParty(context, pkg, appDisplayName(pkg), matched, text, title, extraFields)
+    }
+
+    // 日志用应用名：内置应用取固定名称，自定义应用取桌面显示名，取不到用包名
+    private fun appDisplayName(pkg: String): String {
+        val builtIn = ThirdPartyDefaults.displayNameFor(pkg)
+        if (builtIn != pkg) return builtIn
+        return getAppLabel(applicationContext, pkg)
+    }
+
+    // 微信及电商类通知：标题/会话名匹配后按"新增取件码"页同一套规则识别，识别成功才自动保存，
+    // 避免营销推送被误存；未匹配或解析失败时记录日志，便于排查"收到通知却没保存"的原因
+    private fun handleParsedThirdParty(
+        context: Context,
+        packageName: String,
+        displayName: String,
+        matched: Boolean,
+        text: String,
+        title: String,
+        extraFields: List<String>
+    ) {
+        if (!matched) {
+            // 正文能解析出取件码却因标题不匹配被丢弃时记录，提示用户检查监听标题/会话名配置
+            if (text.isNotBlank() && shouldSaveBasedOnParse(context, text)) {
+                addLog(context, "${displayName}通知含取件码但标题未匹配，未保存: 标题=${title.ifBlank { "(空)" }}")
+            }
+            return
+        }
+        if (text.isBlank()) {
+            addLog(context, "${displayName}通知内容为空，无法提取正文")
+            return
+        }
+        // 识别顺序与"新增取件码"页一致：
+        // 1) 多条"柜号+取件码"清单（如 "6号柜756412，6号柜534065"），逐条保存为自定义短信
+        val lockerEntries = parseLockerEntries(text)
+        if (lockerEntries.isNotEmpty()) {
+            addLockerEntriesAsCustomSms(context, text, lockerEntries)
+            return
+        }
+        // 2) 普通取件短信：解析出取件码和地址则原样保存
+        if (shouldSaveBasedOnParse(context, text)) {
+            addNotificationAsCustomSmsIfNotInInboxDelayed(context, text)
+            return
+        }
+        // 3) 识别出取件码但没有地址（如淘宝"包裹待签收【取件码-051504】…"）：
+        //    地址优先取正文中"取件码+地址"格式的地址（如 "取件码 H-683 东山极兔快递"），
+        //    正文里没有可用地址时依次取通知其他字段里的驿站特征词、该应用的备用地址
+        val parsed = parseWithRules(context, text)
+        if (parsed != null && parsed.code.isNotBlank()) {
+            val fromText = parseStructuredContent(text)?.second?.takeIf { it.isNotBlank() }
+            val address = when {
+                fromText != null && looksLikeAddress(fromText) -> fromText
+                else -> resolveFallbackAddress(context, packageName, extraFields)
+            }
+            if (address.isNotBlank()) {
+                addLockerEntriesAsCustomSms(context, text, listOf(parsed.code to address))
+                return
+            }
+        }
+        // 重放历史通知时不重复记录解析失败；明显与取件无关的内容（普通聊天、营销文案）也不记，避免刷日志
+        if (!isReplaying && mayRelateToPickup(text)) {
+            addLog(context, "${displayName}通知解析失败，未保存: $text")
+        }
+    }
+
+    // 地址兜底链：微信聊天消息不启用；通知其他字段（副文本/摘要/ticker）含驿站特征词则直接用；
+    // 否则用该应用的备用地址（未设置时默认平台名，用户清空则不兜底）
+    private fun resolveFallbackAddress(context: Context, packageName: String, extraFields: List<String>): String {
+        if (packageName == wechatPackage) return ""
+        extraFields.firstOrNull { looksLikeAddress(it) }?.let { return it.trim() }
+        return getFallbackAddress(context, packageName).trim()
+    }
+
+    // 像取件地址的文本：含中文、含地址特征词、不含"取件码"等关键词
+    private val addressSignalRegex =
+        Regex("驿站|快递|柜|丰巢|菜鸟|兔喜|超市|代收|便民|店|站|中心|物业|门卫|楼|室|栋|单元|村|路|街|道|区|县|镇|坊|苑|府|花园|公寓")
+    private val addressCodeKeywordRegex = Regex("取件码|取货码|快递单号|运单号|手机号|号码保护|点击|详情")
+
+    private fun looksLikeAddress(text: String): Boolean =
+        text.isNotBlank() &&
+            text.any { it in '\u4e00'..'\u9fff' } &&
+            addressSignalRegex.containsMatchIn(text) &&
+            !addressCodeKeywordRegex.containsMatchIn(text)
+
+    // 内容含数字或取件相关词才可能和取件码有关；取件码必含数字，关键词用于排查“有取件字样却没识别出码”的情况
+    private fun mayRelateToPickup(text: String): Boolean =
+        text.any { it.isDigit() } || PICKUP_KEYWORDS.any { text.contains(it) }
+
     private fun addNotificationAsCustomSms(context: Context, content: String) {
         val now = System.currentTimeMillis()
         val sms = SmsModel(
@@ -225,10 +353,25 @@ class ParcelNotificationListenerService : NotificationListenerService() {
     private fun addLockerEntriesAsCustomSms(context: Context, rawContent: String, entries: List<Pair<String, String>>) {
         if (isDuplicateNotification(context, rawContent)) return
         executor.execute {
+            // 当天已保存过的条目跳过，避免重复通知或重放时重复保存；
+            // 开启合并时短信箱已有同天同取件码的短信也跳过（短信有真实地址，首页只显示短信那条）
+            val hideDup = getHideDupCustomSms(context)
+            val newEntries = entries.filter { (code, address) ->
+                if (hasCustomSameDayBody(context, "取件码$code，包裹已到$address")) return@filter false
+                if (hideDup && SmsUtil.inboxHasSameDayCode(context, code)) {
+                    addLog(context, "短信箱已有同取件码短信，跳过通知保存: $code")
+                    return@filter false
+                }
+                true
+            }
+            if (newEntries.isEmpty()) {
+                addLog(context, "柜号取件码通知已保存过，跳过: $rawContent")
+                return@execute
+            }
             val now = System.currentTimeMillis()
-            entries.forEachIndexed { index, (code, address) ->
+            newEntries.forEachIndexed { index, (code, address) ->
                 // 多条时追加序号保证 id 唯一（完成标记与删除均按 id 识别）
-                val id = if (entries.size == 1) now.toString() else "${now}_$index"
+                val id = if (newEntries.size == 1) now.toString() else "${now}_$index"
                 addCustomSms(
                     context,
                     SmsModel(
@@ -238,7 +381,7 @@ class ParcelNotificationListenerService : NotificationListenerService() {
                     )
                 )
             }
-            addLog(context, "通知保存(柜号取件码${entries.size}条): $rawContent")
+            addLog(context, "通知保存(识别出${newEntries.size}条): $rawContent")
             notifyCustomSmsAdded(context)
         }
     }
@@ -276,8 +419,10 @@ class ParcelNotificationListenerService : NotificationListenerService() {
                 Thread.sleep(1000L)
             } catch (_: Exception) {
             }
+            // 短信箱已有（网络短信同时发了短信）或当天已保存过相同内容（重放）则跳过
             val exists = try {
-                SmsUtil.inboxContainsBodyRecent(context, content, 12 * 60 * 60 * 1000L)
+                SmsUtil.inboxContainsBodyRecent(context, content, 12 * 60 * 60 * 1000L) ||
+                    hasCustomSameDayBody(context, content)
             } catch (_: Exception) {
                 false
             }
@@ -285,7 +430,7 @@ class ParcelNotificationListenerService : NotificationListenerService() {
                 addNotificationAsCustomSms(context, content)
                 addLog(context, "通知保存: ${content}")
             } else {
-                addLog(context, "通知文本已在短信箱，跳过保存: ${content}")
+                addLog(context, "通知内容已保存过，跳过: ${content}")
             }
         }
     }
@@ -302,6 +447,19 @@ class ParcelNotificationListenerService : NotificationListenerService() {
             Log.e("ParcelNotifyService", "解析出错: ${e.message}")
             addLog(context, "通知解析出错: ${e.message}")
             false
+        }
+    }
+
+    // 用同一套规则（含自定义规则）解析，返回完整结果供地址兜底判断；出错返回 null
+    private fun parseWithRules(context: Context, content: String): SmsParser.ParseResult? {
+        return try {
+            val parser = SmsParser()
+            loadCustomRulesToParser(context, parser)
+            parser.parseSms(content)
+        } catch (e: Exception) {
+            Log.e("ParcelNotifyService", "解析出错: ${e.message}")
+            addLog(context, "通知解析出错: ${e.message}")
+            null
         }
     }
 
@@ -336,11 +494,8 @@ class ParcelNotificationListenerService : NotificationListenerService() {
     }
 
     override fun onDestroy() {
-        try {
-            // STOP_FOREGROUND_REMOVE 与原 stopForeground(true) 语义完全一致
-            stopForeground(Service.STOP_FOREGROUND_REMOVE)
-        } catch (_: Exception) {
-        }
+        isConnected = false
+        if (instance === this) instance = null
         super.onDestroy()
     }
 }

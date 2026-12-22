@@ -32,22 +32,25 @@ object SmsProcessor {
         val mergedList = systemSms + customSms
         val addressMappings = getAddressMappings(context)
 
-        process(mergedList, parser, completedIds, addressMappings)
+        process(mergedList, parser, completedIds, addressMappings, getHideDupCustomSms(context))
     }
 
     fun process(
         messages: List<SmsModel>,
         parser: SmsParser,
         completedIds: List<String>,
-        addressMappings: Map<String, String> = emptyMap()
+        addressMappings: Map<String, String> = emptyMap(),
+        hideDupCustom: Boolean = false
     ): ProcessResult {
         val successful = mutableListOf<SmsData>()
         val parcelsMap = mutableMapOf<String, ParcelData>()
         val failed = mutableListOf<SmsModel>()
 
-        messages.forEach { sms ->
-            val result = parser.parseSms(sms.body)
+        val parsedMessages = messages.map { it to parser.parseSms(it.body) }
+        // 开启合并时，同天同取件码的通知/手动条目已被系统短信覆盖，不再展示（短信那条有真实地址）
+        val effectiveMessages = if (hideDupCustom) dropCustomCoveredBySms(parsedMessages) else parsedMessages
 
+        effectiveMessages.forEach { (sms, result) ->
             if (result.success) {
                 val combinedKey = "${sms.id}_${sms.timestamp}"
                 val originalAddress = result.address
@@ -103,6 +106,27 @@ object SmsProcessor {
 
         return ProcessResult(successful, finalParcels, failed)
     }
+
+    // 自定义条目（通知监听或手动添加）的取件码全部包含在同天某条系统短信里时丢弃该条目，只保留短信
+    private fun dropCustomCoveredBySms(parsed: List<Pair<SmsModel, SmsParser.ParseResult>>): List<Pair<SmsModel, SmsParser.ParseResult>> {
+        val systemCodes = parsed
+            .filter { !isCustomSms(it.first) && it.second.success }
+            .map { (sms, r) -> sms to codeSet(r.code) }
+        if (systemCodes.isEmpty()) return parsed
+        return parsed.filter { (sms, r) ->
+            if (!isCustomSms(sms) || !r.success) {
+                true
+            } else {
+                val codes = codeSet(r.code)
+                codes.isEmpty() || systemCodes.none { (sysSms, sysCodes) ->
+                    isSameDay(sysSms.timestamp, sms.timestamp) && codes.all { it in sysCodes }
+                }
+            }
+        }
+    }
+
+    private fun codeSet(code: String): Set<String> =
+        code.split(", ").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
 
     fun recalculateParcels(parcels: List<ParcelData>, completedIds: List<String>): List<ParcelData> {
         val completedIdsSet = HashSet(completedIds)

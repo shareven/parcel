@@ -4,6 +4,10 @@ import android.util.Log
 import java.util.regex.Matcher
 import java.util.regex.Pattern
 
+// 去掉取件码首尾的分隔符：如"取件码-051504"识别出的"-051504"，码的首位不会是横杠；码中间的分隔符（如 3-4-7788）保留
+fun normalizeCode(raw: String): String =
+    raw.split(',').joinToString(", ") { it.trim().trim('-', '—', '*', '_', ' ', '\u3000').trim() }
+
 class SmsParser {
     // 是否优先匹配快递柜地址
     var preferLockerAddress: Boolean = true
@@ -160,6 +164,7 @@ class SmsParser {
             }
         }
 
+        foundCode = normalizeCode(foundCode)
         foundAddress = foundAddress.replace(Regex("[,，。“”\"'」』]"), "")  // 移除所有标点和符号（含引号类终止符）
         foundAddress = foundAddress.replace("取件", "")  // 移除"取件"
         return ParseResult(

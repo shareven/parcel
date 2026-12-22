@@ -44,6 +44,8 @@ import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
 import com.xxxx.parcel.model.SmsModel
 import com.xxxx.parcel.util.addCustomSms
+import com.xxxx.parcel.util.SmsParser
+import com.xxxx.parcel.util.normalizeCode
 import com.xxxx.parcel.util.lockerPrefixedCodeRegex
 import com.xxxx.parcel.util.parseLockerEntries
 import com.xxxx.parcel.viewmodel.ParcelViewModel
@@ -171,6 +173,14 @@ fun AddCustomSmsScreen(
         else -> emptyList()
     }
 
+    // 保存/取消后回首页：弹出首页之上的所有页面并复用已有首页实例，避免返回键又回到本页
+    fun goHome() {
+        navController.navigate("home") {
+            popUpTo("home")
+            launchSingleTop = true
+        }
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -204,7 +214,7 @@ fun AddCustomSmsScreen(
                     Text(if (isSmsMode) "输入取件码" else "输入短信")
                 }
                 Spacer(modifier = Modifier.weight(1f))
-                OutlinedButton(onClick = { navController.navigateUp() }) {
+                OutlinedButton(onClick = { goHome() }) {
                     Text("取消")
                 }
                 Spacer(modifier = Modifier.width(12.dp))
@@ -221,8 +231,7 @@ fun AddCustomSmsScreen(
                             )
                         }
                         onCallback()
-                        navController.navigate("home")
-
+                        goHome()
                     }
                 ) {
                     Text("保存")
@@ -427,14 +436,14 @@ internal fun parseStructuredContent(text: String): Pair<String, String>? {
         lockerPrefixedCodeRegex.find(rest)?.let { m ->
             val addressPart = cleanupAddress(rest.substring(m.range.last + 1))
             val address = if (addressPart.isNotEmpty()) "${m.groupValues[1]} $addressPart" else m.groupValues[1]
-            return m.groupValues[2] to address
+            return normalizeCode(m.groupValues[2]) to address
         }
         // 取件码字符集：ASCII字母、数字、空格、- — _ *（注意不能用 isLetterOrDigit，中文也是字母）；首个之外的字符处切分
         val idx = rest.indexOfFirst { c ->
             !(c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9' || c == ' ' || c == '-' || c == '—' || c == '_' || c == '*')
         }
         if (idx > 0) {
-            val code = rest.take(idx).trim()
+            val code = normalizeCode(rest.take(idx).trim())
             val address = cleanupAddress(rest.substring(idx))
             if (code.length >= 2 && address.isNotEmpty() &&
                 !addressHasCodeKeyword.containsMatchIn(address)
@@ -444,7 +453,7 @@ internal fun parseStructuredContent(text: String): Pair<String, String>? {
     // 尝试二：地址在前，如 "1号柜，取件码：324324"；取件码须在末尾（仅允许可选备注尾巴），避免误抢真实短信
     val reverse = Regex("""(?s)^(.+?)\s*[,，]?\s*$codeKeywordsRegex\s*[:：]?\s*([A-Za-z0-9\-*—_]{2,})\s*(?:[,，]\s*备注[：:].*)?$""").find(trimmed)
     if (reverse != null) {
-        val code = reverse.groupValues[2].trim()
+        val code = normalizeCode(reverse.groupValues[2])
         val address = cleanupAddress(reverse.groupValues[1])
         // 地址含取件码引导词说明码是关键词引导的（如"...凭取件码 8877"结尾的短信），不是倒序格式
         if (address.isNotEmpty() && !addressHasCodeKeyword.containsMatchIn(address)) {
@@ -457,12 +466,12 @@ internal fun parseStructuredContent(text: String): Pair<String, String>? {
         val codeFirst = Regex("""(?s)^([A-Za-z0-9\-*—_]{2,})(?:\s*(?:到|至|在)\s*|\s*[,，、]\s*|\s+)(.+)$""").find(trimmed)
         if (codeFirst != null) {
             val address = cleanupAddress(codeFirst.groupValues[2])
-            if (looksLikeAddress(address)) return codeFirst.groupValues[1] to address
+            if (looksLikeAddress(address)) return normalizeCode(codeFirst.groupValues[1]) to address
         }
         val codeLast = Regex("""(?s)^(.+?)\s*[,，、]?\s*([A-Za-z0-9\-*—_]{2,})$""").find(trimmed)
         if (codeLast != null) {
             val address = cleanupAddress(codeLast.groupValues[1])
-            if (looksLikeAddress(address)) return codeLast.groupValues[2] to address
+            if (looksLikeAddress(address)) return normalizeCode(codeLast.groupValues[2]) to address
         }
     }
     return null

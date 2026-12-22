@@ -87,6 +87,22 @@ class SmsUtil {
                 false
             }
         }
+
+        // 短信箱当天是否已有同一取件码的短信；通知监听保存前用它跳过，避免与短信重复
+        fun inboxHasSameDayCode(context: Context, code: String): Boolean {
+            val codes = code.split(", ").map { it.trim() }.filter { it.isNotEmpty() }
+            if (codes.isEmpty()) return false
+            return try {
+                val parser = SmsParser()
+                loadCustomRulesToParser(context, parser)
+                readSmsByTimeFilter(context, 1).any { sms ->
+                    val r = parser.parseSms(sms.body)
+                    r.success && codes.all { it in r.code.split(", ") }
+                }
+            } catch (_: Exception) {
+                false
+            }
+        }
     }
 }
 

@@ -10,8 +10,10 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
+import com.xxxx.parcel.service.ListenerKeepAliveService
 import com.xxxx.parcel.service.ParcelNotificationListenerService
 import com.xxxx.parcel.util.ReminderUtil
+import com.xxxx.parcel.util.getMainSwitch
 import com.xxxx.parcel.widget.ParcelWidget
 import com.xxxx.parcel.widget.ParcelWidgetLarge
 import com.xxxx.parcel.widget.ParcelWidgetXL
@@ -28,9 +30,10 @@ class BootReceiver : BroadcastReceiver() {
             ReminderUtil.schedule(context)
             val enabled = NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)
             if (!enabled) return
-            try {
-                context.startService(Intent(context, ParcelNotificationListenerService::class.java))
-            } catch (_: Throwable) {}
+            // 开机/升级完成是系统豁免的前台服务启动时机，立即拉起保活服务保持进程存活
+            if (getMainSwitch(context)) {
+                ListenerKeepAliveService.start(context)
+            }
             val pm = context.packageManager
             val cn = ComponentName(context, ParcelNotificationListenerService::class.java)
             pm.setComponentEnabledSetting(

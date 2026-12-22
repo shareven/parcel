@@ -11,6 +11,7 @@ import com.xxxx.parcel.util.SmsProcessor
 import com.xxxx.parcel.util.SmsParser
 import com.xxxx.parcel.util.getAddressMappings
 import com.xxxx.parcel.util.getCustomList
+import com.xxxx.parcel.util.getHideDupCustomSms
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -99,7 +100,7 @@ class ParcelViewModel(
             val addressMappings = context?.let { getAddressMappings(it) } ?: emptyMap()
 
             val result = withContext(Dispatchers.Default) {
-                SmsProcessor.process(allMessages, smsParser, completedIds, addressMappings)
+                SmsProcessor.process(allMessages, smsParser, completedIds, addressMappings, context?.let { getHideDupCustomSms(it) } ?: true)
             }
 
             _successSmsData.value = result.successful

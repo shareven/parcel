@@ -67,6 +67,7 @@ import com.xxxx.parcel.util.getCodeTimeMode
 import com.xxxx.parcel.util.getHorizontalLayout
 import com.xxxx.parcel.util.getPreferLockerAddress
 import com.xxxx.parcel.util.getShowCompartment
+import com.xxxx.parcel.util.getHideDupCustomSms
 import com.xxxx.parcel.util.getShowCompletedMode
 import com.xxxx.parcel.util.getTimeSort
 import com.xxxx.parcel.util.hasNewFeatureDot
@@ -80,6 +81,7 @@ import com.xxxx.parcel.util.openTaobaoIdentityEntry
 import com.xxxx.parcel.util.openTaobaoOrderList
 import com.xxxx.parcel.util.openXianyuOrderList
 import com.xxxx.parcel.util.saveCodeTimeMode
+import com.xxxx.parcel.util.saveHideDupCustomSms
 import com.xxxx.parcel.util.saveHorizontalLayout
 import com.xxxx.parcel.util.savePreferLockerAddress
 import com.xxxx.parcel.util.saveShowCompletedMode
@@ -104,6 +106,7 @@ fun SettingsScreen(
     var showCompletedDialog by remember { mutableStateOf(false) }
     var showPinDialog by remember { mutableStateOf(false) }
     var showCompartment by remember { mutableStateOf(getShowCompartment(context)) }
+    var hideDupCustom by remember { mutableStateOf(getHideDupCustomSms(context)) }
     var codeTimeMode by remember { mutableStateOf(getCodeTimeMode(context)) }
     var showCodeTimeDialog by remember { mutableStateOf(false) }
     // 设置页分栏：点击 Tab 或左右滑动切换（0=显示 1=功能入口）
@@ -233,6 +236,18 @@ fun SettingsScreen(
                                 }, isSeniorMode, EntryTrailing.DROPDOWN,
                                 showDot = "code_time" in unseenFeatures
                             ) { dismissNewFeature("code_time") { showCodeTimeDialog = true } }
+                            // 通知监听保存的条目与短信同天同取件码时只显示短信，避免列表出现两份
+                            SettingToggleRow(
+                                "重复取件码只显示短信", "同一天同一取件码已有短信时，手动添加或通知保存的那条不再显示",
+                                hideDupCustom, isSeniorMode,
+                                showDot = "hide_dup_custom" in unseenFeatures
+                            ) { new ->
+                                dismissNewFeature("hide_dup_custom") {
+                                    hideDupCustom = new
+                                    saveHideDupCustomSms(context, new)
+                                    onCallback()
+                                }
+                            }
                             // 地址显示：柜号 / 排列 / 格口
                             SettingToggleRow(
                                 "地址优先显示柜号", "开启后地址栏优先显示快递柜编号，如「1号柜」",
@@ -323,9 +338,10 @@ fun SettingsScreen(
                             SettingsCard {
                                 SettingEntryRow(
                                     "第三方 APP 通知监听", "开启后自动识别短信和快递 APP 的通知",
-                                    null, isSeniorMode
+                                    null, isSeniorMode,
+                                    showDot = "notification_listen" in unseenFeatures
                                 ) {
-                                    navController.navigate("use_notification")
+                                    dismissNewFeature("notification_listen") { navController.navigate("use_notification") }
                                 }
                                 // 每日提醒已拆成独立页面，也可加入首页右上角菜单
                                 SettingEntryRow(
@@ -558,6 +574,7 @@ internal fun SettingToggleRow(
     supporting: String,
     checked: Boolean,
     isSeniorMode: Boolean,
+    showDot: Boolean = false,
     onCheckedChange: (Boolean) -> Unit
 ) {
     Row(
@@ -567,11 +584,17 @@ internal fun SettingToggleRow(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = if (isSeniorMode) MaterialTheme.typography.titleLarge
-                else MaterialTheme.typography.bodyLarge
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = title,
+                    style = if (isSeniorMode) MaterialTheme.typography.titleLarge
+                    else MaterialTheme.typography.bodyLarge
+                )
+                if (showDot) {
+                    Spacer(modifier = Modifier.width(6.dp))
+                    NewFeatureDot(if (isSeniorMode) 8.dp else 6.dp)
+                }
+            }
             Text(
                 text = supporting,
                 style = MaterialTheme.typography.bodySmall,
