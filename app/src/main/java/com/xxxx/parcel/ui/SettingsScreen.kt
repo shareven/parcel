@@ -238,7 +238,7 @@ fun SettingsScreen(
                             ) { dismissNewFeature("code_time") { showCodeTimeDialog = true } }
                             // 通知监听保存的条目与短信同天同取件码时只显示短信，避免列表出现两份
                             SettingToggleRow(
-                                "重复取件码只显示短信", "同一天同一取件码已有短信时，手动添加或通知保存的那条不再显示",
+                                "重复取件码只显示短信", "同一天同一取件码但地址不同时，手动添加或通知保存的那条不再显示，只显示短信那条",
                                 hideDupCustom, isSeniorMode,
                                 showDot = "hide_dup_custom" in unseenFeatures
                             ) { new ->
