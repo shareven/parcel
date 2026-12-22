@@ -32,7 +32,9 @@ import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
 import com.xxxx.parcel.util.HomeMenuId
 import com.xxxx.parcel.util.PermissionCheckUtil
+import com.xxxx.parcel.util.openCainiaoIdentityEntry
 import com.xxxx.parcel.util.openDouyinOrderList
+import com.xxxx.parcel.util.openJdIdentityEntry
 import com.xxxx.parcel.util.openJdOrderList
 import com.xxxx.parcel.util.openPddIdentityEntry
 import com.xxxx.parcel.util.openPddOrderList
@@ -134,6 +136,8 @@ fun HomeTopBar(
                                     HomeMenuId.ADD_SMS -> navController.navigate("add_custom_sms/ ")
                                     HomeMenuId.TAOBAO -> openTaobaoIdentityEntry(context)
                                     HomeMenuId.PDD -> openPddIdentityEntry(context)
+                                    HomeMenuId.JD -> openJdIdentityEntry(context)
+                                    HomeMenuId.CAINIAO -> openCainiaoIdentityEntry(context)
                                     HomeMenuId.NOTIFICATION -> navController.navigate("use_notification")
                                     HomeMenuId.REMINDER -> navController.navigate("reminder")
                                     HomeMenuId.SETTINGS -> navController.navigate("settings")

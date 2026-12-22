@@ -10,6 +10,8 @@ enum class HomeMenuId(val label: String) {
     ADD_SMS("添加取件码"),
     TAOBAO("淘宝身份码"),
     PDD("拼多多身份码"),
+    JD("京东身份码"),
+    CAINIAO("菜鸟身份码"),
     NOTIFICATION("第三方 APP 通知监听"),
     REMINDER("每日提醒"),
     SETTINGS("设置"),

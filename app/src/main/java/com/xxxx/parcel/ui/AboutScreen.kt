@@ -264,7 +264,7 @@ fun AboutScreen(navController: NavController) {
                 FeatureItem("取件码展示到桌面卡片，支持暗色模式")
                 FeatureItem("支持添加自定义规则，改进解析效果")
                 FeatureItem("长按取件码可添加备注、分享")
-                FeatureItem("支持淘宝身份码和拼多多身份码")
+                FeatureItem("支持淘宝、拼多多、京东、菜鸟身份码")
                 FeatureItem("监听第三方 App 通知，自动保存取件码消息，帮微信朋友取快递更方便")
                 FeatureItem("一键汇总所有待取包裹的取件码，复制或微信分享给家人，对方自动识别保存")
                 FeatureItem("开启通知监听权限，后台进程保活，实时更新桌面卡片")

@@ -73,7 +73,9 @@ import com.xxxx.parcel.util.getTimeSort
 import com.xxxx.parcel.util.hasNewFeatureDot
 import com.xxxx.parcel.util.markNewFeatureSeen
 import com.xxxx.parcel.util.newFeatureKeys
+import com.xxxx.parcel.util.openCainiaoIdentityEntry
 import com.xxxx.parcel.util.openDouyinOrderList
+import com.xxxx.parcel.util.openJdIdentityEntry
 import com.xxxx.parcel.util.openJdOrderList
 import com.xxxx.parcel.util.openPddIdentityEntry
 import com.xxxx.parcel.util.openPddOrderList
@@ -309,30 +311,6 @@ fun SettingsScreen(
                                 ) {
                                     dismissNewFeature("share_all") { navController.navigate("share_all") }
                                 }
-                                SettingEntryRow("淘宝身份码", "打开淘宝身份码页面", null, isSeniorMode) {
-                                    openTaobaoIdentityEntry(context)
-                                }
-                                SettingEntryRow("拼多多身份码", "打开拼多多身份码页面", null, isSeniorMode) {
-                                    openPddIdentityEntry(context)
-                                }
-                            }
-                            // 电商平台订单页：一键直达各平台 App 的订单列表，方便核对取件信息
-                            SettingsCard {
-                                SettingEntryRow("淘宝订单页", "打开淘宝「我的订单」", null, isSeniorMode) {
-                                    openTaobaoOrderList(context)
-                                }
-                                SettingEntryRow("京东订单页", "打开京东「我的订单」", null, isSeniorMode) {
-                                    openJdOrderList(context)
-                                }
-                                SettingEntryRow("拼多多订单页", "打开拼多多「我的订单」", null, isSeniorMode) {
-                                    openPddOrderList(context)
-                                }
-                                SettingEntryRow("抖音订单页", "打开抖音「全部订单」", null, isSeniorMode) {
-                                    openDouyinOrderList(context)
-                                }
-                                SettingEntryRow("闲鱼订单页", "打开闲鱼「我买到的」", null, isSeniorMode) {
-                                    openXianyuOrderList(context)
-                                }
                             }
                             // 自动识别的开关、权限与每日提醒
                             SettingsCard {
@@ -368,6 +346,39 @@ fun SettingsScreen(
                                 }
                                 SettingEntryRow("运行日志", "查看解析与通知监听记录", null, isSeniorMode) {
                                     navController.navigate("logs")
+                                }
+                            }
+                            // 各平台身份码：一键直达淘宝 / 拼多多 / 京东 / 菜鸟的身份码页面
+                            SettingsCard {
+                                SettingEntryRow("淘宝身份码", "打开淘宝身份码页面", null, isSeniorMode) {
+                                    openTaobaoIdentityEntry(context)
+                                }
+                                SettingEntryRow("拼多多身份码", "打开拼多多身份码页面", null, isSeniorMode) {
+                                    openPddIdentityEntry(context)
+                                }
+                                SettingEntryRow("京东身份码", "打开京东身份码页面", null, isSeniorMode) {
+                                    openJdIdentityEntry(context)
+                                }
+                                SettingEntryRow("菜鸟身份码", "打开菜鸟裹裹身份码页面", null, isSeniorMode) {
+                                    openCainiaoIdentityEntry(context)
+                                }
+                            }
+                            // 电商平台订单页：一键直达各平台 App 的订单列表，方便核对取件信息
+                            SettingsCard {
+                                SettingEntryRow("淘宝订单页", "打开淘宝「我的订单」", null, isSeniorMode) {
+                                    openTaobaoOrderList(context)
+                                }
+                                SettingEntryRow("京东订单页", "打开京东「我的订单」", null, isSeniorMode) {
+                                    openJdOrderList(context)
+                                }
+                                SettingEntryRow("拼多多订单页", "打开拼多多「我的订单」", null, isSeniorMode) {
+                                    openPddOrderList(context)
+                                }
+                                SettingEntryRow("抖音订单页", "打开抖音「全部订单」", null, isSeniorMode) {
+                                    openDouyinOrderList(context)
+                                }
+                                SettingEntryRow("闲鱼订单页", "打开闲鱼「我买到的」", null, isSeniorMode) {
+                                    openXianyuOrderList(context)
                                 }
                             }
                             SettingsCard {

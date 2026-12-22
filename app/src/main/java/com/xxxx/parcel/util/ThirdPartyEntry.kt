@@ -101,3 +101,56 @@ fun openPddIdentityEntry(context: Context) {
     } catch (_: Exception) {
     }
 }
+
+// 身份码页通用跳转：逐个尝试限定包名的 scheme（避免被其他应用抢注），都失败则拉起目标 App 首页，再退回网页版
+private fun openIdentityPage(context: Context, pkg: String, uris: List<String>, webUrl: String? = null) {
+    for (u in uris) {
+        try {
+            val i = Intent(Intent.ACTION_VIEW, u.toUri()).setPackage(pkg)
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(i)
+            return
+        } catch (_: Exception) {
+        }
+    }
+    try {
+        val i = context.packageManager.getLaunchIntentForPackage(pkg)
+        if (i != null) {
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(i)
+            return
+        }
+    } catch (_: Exception) {
+    }
+    if (webUrl == null) return
+    try {
+        val i = Intent(Intent.ACTION_VIEW, webUrl.toUri())
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(i)
+    } catch (_: Exception) {
+    }
+}
+
+// 京东「身份码」是 H5 页（convenient-h5.jd.com/identityCode），通过 openApp 协议 des=m 在京东 App 内打开；实测 openapp.jdmobile / openjd 均可
+fun openJdIdentityEntry(context: Context) {
+    val h5 = "https://convenient-h5.jd.com/identityCode"
+    val params = """{"category":"jump","des":"m","url":"$h5"}"""
+    openIdentityPage(
+        context, "com.jingdong.app.mall",
+        listOf(
+            Uri.Builder().scheme("openapp.jdmobile").authority("virtual")
+                .appendQueryParameter("params", params).build().toString(),
+            Uri.Builder().scheme("openjd").authority("virtual")
+                .appendQueryParameter("params", params).build().toString(),
+        ),
+        h5
+    )
+}
+
+// 菜鸟裹裹「身份码」（驿站取件码）
+fun openCainiaoIdentityEntry(context: Context) =
+    openIdentityPage(
+        context, "com.cainiao.wireless",
+        listOf("cainiao://desktop/station_code"),
+        "https://market.m.taobao.com/app/cn-yz/multi-activity/authCode.html?bizEntry=ALIPAY_GUOGUO"
+    )
