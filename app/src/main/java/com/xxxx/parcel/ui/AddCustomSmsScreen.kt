@@ -74,7 +74,7 @@ fun AddCustomSmsScreen(
     var isSmsMode by remember { mutableStateOf(false) }
 
     // 取件码校验正则表达式（字符集与 SmsParser.codePattern 保持一致）
-    val pickupCodePattern = Pattern.compile("[A-Za-z0-9\\s\\-*—]{2,}(?:[，,、][A-Za-z0-9\\s\\-*—]{2,})*")
+    val pickupCodePattern = Pattern.compile("[A-Za-z0-9 \\t\\-*—]{2,}(?:[，,、]\\s*[A-Za-z0-9 \\t\\-*—]{2,})*")
 
     // 校验取件码函数
     fun validatePickupCode(code: String): Boolean {

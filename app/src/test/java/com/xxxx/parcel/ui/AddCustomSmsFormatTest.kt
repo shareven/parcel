@@ -14,7 +14,7 @@ import java.util.regex.Pattern
 class AddCustomSmsFormatTest {
 
     private val pickupCodePattern =
-        Pattern.compile("[A-Za-z0-9\\s\\-*—]{2,}(?:[，,、][A-Za-z0-9\\s\\-*—]{2,})*")
+        Pattern.compile("[A-Za-z0-9 \\t\\-*—]{2,}(?:[，,、]\\s*[A-Za-z0-9 \\t\\-*—]{2,})*")
 
     private fun detect(text: String): String {
         val trimmed = text.trim()
@@ -65,6 +65,13 @@ class AddCustomSmsFormatTest {
     fun multiLockerEntries() {
         assertEquals("MULTI:756412@6号柜,144450@1号柜", detect("6号柜756412，1号柜144450"))
         assertEquals("MULTI:756412@6号柜,144450@1号柜", detect("6号柜756412\n1号柜144450"))
+    }
+
+    // 取件码与柜号分行（"取件码 265355⏎7号柜"）：下一行柜号的数字不能并入取件码
+    @Test
+    fun codeAndLockerOnSeparateLines() {
+        assertEquals("SMS_RAW:265355|7号柜", detect("取件码 265355\n7号柜"))
+        assertEquals("SMS_RAW:265355|7号柜", detect("取件码 265355\n\n7号柜"))
     }
 
     // 真实短信：完整解析 → 按短信原文保存
