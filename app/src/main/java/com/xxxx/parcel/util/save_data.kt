@@ -456,11 +456,6 @@ fun getAppTitle(context: Context, packageName: String): String {
     return sp.getString("listen_title_${packageName}", "") ?: ""
 }
 
-fun setAppTitle(context: Context, packageName: String, title: String) {
-    val sp = context.getSharedPreferences("MyPrefs", Context.MODE_PRIVATE)
-    sp.edit().putString("listen_title_${packageName}", title).apply()
-}
-
 // 读取会话标题列表（优先使用新版 JSON Key，若存在则专用，不回退旧键）
 fun getAppTitles(
     context: Context,
@@ -525,17 +520,19 @@ fun isMainSwitchEnabled(context: Context): Boolean = getMainSwitch(context)
 
 fun isAppSwitchEnabled(context: Context, packageName: String): Boolean = getAppSwitch(context, packageName)
 
-fun getTitleForPackage(context: Context, packageName: String, defaultTitle: String = ""): String {
-    val titles = getAppTitles(context, packageName, defaultFirst = defaultTitle)
-    return titles.firstOrNull()?.takeIf { it.isNotBlank() } ?: defaultTitle
-}
-
-// 电商类通知的监听标题过滤值：用户设置过就以设置为准（清空即不过滤标题），未设置过取默认标题
-fun getListenTitleFilter(context: Context, packageName: String): String {
+// 电商类及自定义应用的监听标题列表，通知标题包含其中任一项即匹配，列表为空表示不过滤标题。
+// 优先取 JSON 列表（用户在应用卡片上增删改后的存储，空列表即不过滤，不回退默认标题）；
+// 其次取旧版单标题键（用户设置过就以设置为准，清空即不过滤）；都没有时取旧版多标题键或默认标题
+fun getListenTitleFilters(context: Context, packageName: String): List<String> {
     val sp = context.getSharedPreferences("MyPrefs", Context.MODE_PRIVATE)
-    val key = "listen_title_${packageName}"
-    if (sp.contains(key)) return sp.getString(key, "") ?: ""
-    return getTitleForPackage(context, packageName, ThirdPartyDefaults.defaultTitleFor(packageName))
+    if (!sp.contains("listen_titles_${packageName}")) {
+        val singleKey = "listen_title_${packageName}"
+        if (sp.contains(singleKey)) {
+            val single = sp.getString(singleKey, "") ?: ""
+            return if (single.isBlank()) emptyList() else listOf(single.trim())
+        }
+    }
+    return getTitlesForPackage(context, packageName, defaultFirst = ThirdPartyDefaults.defaultTitleFor(packageName))
 }
 
 fun getTitlesForPackage(context: Context, packageName: String, count: Int = 5, defaultFirst: String? = null): List<String> {

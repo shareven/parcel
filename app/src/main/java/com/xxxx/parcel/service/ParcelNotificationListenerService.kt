@@ -23,7 +23,7 @@ import com.xxxx.parcel.util.getPreferLockerAddress
 import com.xxxx.parcel.util.loadCustomRulesToParser
 import com.xxxx.parcel.util.isMainSwitchEnabled
 import com.xxxx.parcel.util.isAppSwitchEnabled
-import com.xxxx.parcel.util.getListenTitleFilter
+import com.xxxx.parcel.util.getListenTitleFilters
 import com.xxxx.parcel.util.getFallbackAddress
 import com.xxxx.parcel.util.getCustomListenPackages
 import com.xxxx.parcel.util.getHideDupCustomSms
@@ -326,7 +326,8 @@ class ParcelNotificationListenerService : NotificationListenerService() {
         }
     }
 
-    // 电商类及用户自定义添加的应用：监听标题为空表示不过滤；按识别规则处理，识别成功才保存
+    // 电商类及用户自定义添加的应用：通知标题包含任一监听标题即匹配（如抖音"包裹已…""你的包裹已…""您的包裹已…"），
+    // 监听标题列表为空表示不过滤；按识别规则处理，识别成功才保存
     private fun handleThirdPartyAppNotification(
         context: Context,
         pkg: String,
@@ -335,8 +336,8 @@ class ParcelNotificationListenerService : NotificationListenerService() {
         extraFields: List<String>
     ) {
         if (!isAppSwitchEnabled(context, pkg)) return
-        val listenTitle = getListenTitleFilter(context, pkg)
-        val matched = listenTitle.isBlank() || title == listenTitle
+        val listenTitles = getListenTitleFilters(context, pkg)
+        val matched = listenTitles.isEmpty() || listenTitles.any { title.contains(it) }
         handleParsedThirdParty(context, pkg, appDisplayName(pkg), matched, text, title, extraFields)
     }
 

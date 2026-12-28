@@ -64,6 +64,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.alpha
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -77,7 +78,7 @@ import com.xxxx.parcel.util.getMainSwitch
 import com.xxxx.parcel.util.setMainSwitch
 import com.xxxx.parcel.util.getAppSwitch
 import com.xxxx.parcel.util.setAppSwitch
-import com.xxxx.parcel.util.getListenTitleFilter
+import com.xxxx.parcel.util.getListenTitleFilters
 import com.xxxx.parcel.util.getFallbackAddress
 import com.xxxx.parcel.util.setFallbackAddress
 import com.xxxx.parcel.util.getCustomListenPackages
@@ -85,7 +86,6 @@ import com.xxxx.parcel.util.addCustomListenPackage
 import com.xxxx.parcel.util.removeCustomListenPackage
 import com.xxxx.parcel.util.getLaunchableApps
 import com.xxxx.parcel.util.getAppLabel
-import com.xxxx.parcel.util.setAppTitle
 import com.xxxx.parcel.util.getAppTitles
 import com.xxxx.parcel.util.setAppTitles
 import com.xxxx.parcel.util.ThirdPartyDefaults
@@ -107,9 +107,6 @@ fun UseNotificationScreen(navController: NavController) {
     val xhsPackage = ThirdPartyDefaults.XHS_PACKAGE
     val wechatPackage = ThirdPartyDefaults.WECHAT_PACKAGE
 
-    var pddTitle by remember { mutableStateOf(getListenTitleFilter(context, pddPackage)) }
-    var douyinTitle by remember { mutableStateOf(getListenTitleFilter(context, douyinPackage)) }
-    var xhsTitle by remember { mutableStateOf(getListenTitleFilter(context, xhsPackage)) }
     var wechatTitles by remember { mutableStateOf(getAppTitles(context, wechatPackage, count = 5, defaultFirst = ThirdPartyDefaults.WECHAT_DEFAULT_FIRST)) }
 
     var mainEnabled by remember { mutableStateOf(getMainSwitch(context)) }
@@ -477,17 +474,12 @@ fun UseNotificationScreen(navController: NavController) {
                             AppListenItem(
                                 appName = "拼多多",
                                 packageName = pddPackage,
-                                titleText = pddTitle,
                                 checked = pddEnabled,
                                 onCheckedChange = { checked ->
                                     if (controlsEnabled) {
                                         pddEnabled = checked
                                         setAppSwitch(context, pddPackage, checked)
                                     }
-                                },
-                                onTitleChange = { new ->
-                                    pddTitle = new
-                                    setAppTitle(context, pddPackage, new)
                                 },
                                 enabled = controlsEnabled
                             )
@@ -505,17 +497,12 @@ fun UseNotificationScreen(navController: NavController) {
                             AppListenItem(
                                 appName = "抖音",
                                 packageName = douyinPackage,
-                                titleText = douyinTitle,
                                 checked = douyinEnabled,
                                 onCheckedChange = { checked ->
                                     if (controlsEnabled) {
                                         douyinEnabled = checked
                                         setAppSwitch(context, douyinPackage, checked)
                                     }
-                                },
-                                onTitleChange = { new ->
-                                    douyinTitle = new
-                                    setAppTitle(context, douyinPackage, new)
                                 },
                                 enabled = controlsEnabled
                             )
@@ -533,17 +520,12 @@ fun UseNotificationScreen(navController: NavController) {
                             AppListenItem(
                                 appName = "小红书",
                                 packageName = xhsPackage,
-                                titleText = xhsTitle,
                                 checked = xhsEnabled,
                                 onCheckedChange = { checked ->
                                     if (controlsEnabled) {
                                         xhsEnabled = checked
                                         setAppSwitch(context, xhsPackage, checked)
                                     }
-                                },
-                                onTitleChange = { new ->
-                                    xhsTitle = new
-                                    setAppTitle(context, xhsPackage, new)
                                 },
                                 enabled = controlsEnabled
                             )
@@ -606,13 +588,10 @@ fun UseNotificationScreen(navController: NavController) {
     }
 }
 
-// 单标题第三方应用监听卡片（淘宝、京东及自定义添加的应用），开关与标题随包名保存
+// 第三方应用监听卡片（淘宝及自定义添加的应用），开关随包名保存，监听标题列表与备用地址由 AppListenItem 自行读写
 @Composable
 private fun SimpleThirdPartyCard(appName: String, packageName: String, enabled: Boolean, onRemove: (() -> Unit)? = null) {
     val context = LocalContext.current
-    var title by remember(packageName) {
-        mutableStateOf(getListenTitleFilter(context, packageName))
-    }
     var checked by remember(packageName) { mutableStateOf(getAppSwitch(context, packageName)) }
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -623,17 +602,12 @@ private fun SimpleThirdPartyCard(appName: String, packageName: String, enabled: 
             AppListenItem(
                 appName = appName,
                 packageName = packageName,
-                titleText = title,
                 checked = checked,
                 onCheckedChange = { value ->
                     if (enabled) {
                         checked = value
                         setAppSwitch(context, packageName, value)
                     }
-                },
-                onTitleChange = { new ->
-                    title = new
-                    setAppTitle(context, packageName, new)
                 },
                 enabled = enabled,
                 onRemove = onRemove
@@ -718,15 +692,27 @@ private fun AppPickerDialog(
 fun AppListenItem(
     appName: String,
     packageName: String,
-    titleText: String,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
-    onTitleChange: (String) -> Unit,
     enabled: Boolean,
     onRemove: (() -> Unit)? = null,
 ) {
-    // 备用地址：未设置时显示平台名（自定义应用为桌面应用名），用户清空则不兜底
     val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
+    // 监听标题列表：通知标题包含任一项即匹配。没有任何标题时显示一个空输入框，留空即不过滤
+    var titles by remember(packageName) {
+        mutableStateOf(getListenTitleFilters(context, packageName).ifEmpty { listOf("") })
+    }
+    fun saveTitles(updated: List<String>) {
+        titles = updated
+        setAppTitles(context, packageName, updated)
+    }
+    // 删除后列表前移，输入框按位置复用，先清焦点避免继续输入到错位的框里
+    fun removeTitleAt(index: Int) {
+        focusManager.clearFocus()
+        saveTitles(titles.filterIndexed { i, _ -> i != index })
+    }
+    // 备用地址：未设置时显示平台名（自定义应用为桌面应用名），用户清空则不兜底
     var fallbackAddress by remember(packageName) {
         mutableStateOf(getFallbackAddress(context, packageName))
     }
@@ -744,16 +730,44 @@ fun AppListenItem(
             }
         }
         Spacer(modifier = Modifier.height(8.dp))
-        OutlinedTextField(
-            value = titleText,
-            onValueChange = { onTitleChange(it) },
-            enabled = enabled,
-            modifier = Modifier.fillMaxWidth(),
-            label = { Text("监听标题") },
-            singleLine = true,
-            placeholder = { Text(if (titleText.isBlank()) "留空则不过滤标题，识别到取件码即保存" else "请输入要匹配的通知标题") }
-        )
-        Spacer(modifier = Modifier.height(8.dp))
+        titles.forEachIndexed { index, value ->
+            OutlinedTextField(
+                value = value,
+                onValueChange = { new ->
+                    val updated = titles.toMutableList()
+                    updated[index] = new
+                    saveTitles(updated)
+                },
+                enabled = enabled,
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text(if (titles.size == 1) "监听标题" else "监听标题 ${index + 1}") },
+                singleLine = true,
+                placeholder = { Text("通知标题包含该文字即匹配，留空则不过滤") },
+                trailingIcon = {
+                    // 只剩一项时不显示删除，清空内容即不过滤
+                    if (titles.size > 1) {
+                        IconButton(
+                            onClick = { removeTitleAt(index) },
+                            enabled = enabled
+                        ) {
+                            Icon(Icons.Filled.Delete, contentDescription = "删除监听标题")
+                        }
+                    }
+                }
+            )
+            if (index != titles.lastIndex) {
+                Spacer(modifier = Modifier.height(8.dp))
+            }
+        }
+        Spacer(modifier = Modifier.height(4.dp))
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            TextButton(onClick = { saveTitles(titles + "") }, enabled = enabled) {
+                Icon(Icons.Filled.Add, contentDescription = null)
+                Spacer(modifier = Modifier.width(4.dp))
+                Text("添加监听标题")
+            }
+        }
+        Spacer(modifier = Modifier.height(4.dp))
         OutlinedTextField(
             value = fallbackAddress,
             onValueChange = {
